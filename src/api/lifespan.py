@@ -1,6 +1,6 @@
 """应用生命周期：按 config.toml 的开关创建并释放共享资源。
 
-- [database] enabled = true 才创建数据库引擎；[redis] enabled = true 才创建 Redis 客户端
+- [database] / [redis] / [llm] 的 enabled = true 才会创建对应的引擎 / 客户端
 - 开关关闭时什么都不创建、不连接，依赖它们的接口返回 503 并提示如何开启
 - 所有资源挂在 app.state 上，通过 src/api/dependencies.py 注入到路由，禁止模块级全局单例
 """
@@ -56,6 +56,23 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
             ),
         )
         stack.push_async_callback(state.http_client.aclose)
+
+        # 大模型（LangChain）：[llm] enabled = true 才创建，模型在第一次使用时初始化
+        state.language_model = None
+        if settings.llm.enabled:
+            # 延迟导入：LangChain 导入较重，未启用时不加载
+            from src.infra.adapters.llm import LLMClient
+
+            # 模型调用耗时长，使用独立的连接池和超时；LangChain 同步 / 异步各需要一个客户端
+            model_http = await stack.enter_async_context(
+                httpx.AsyncClient(timeout=settings.llm.timeout_seconds)
+            )
+            model_sync_http = stack.enter_context(
+                httpx.Client(timeout=settings.llm.timeout_seconds)
+            )
+            state.language_model = LLMClient(settings.llm, model_http, model_sync_http)
+        else:
+            logger.info("llm.enabled=false：未初始化大模型")
 
         logger.info(
             "{} 启动完成 env={} port={}",

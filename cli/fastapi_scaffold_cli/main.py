@@ -15,6 +15,7 @@ from fastapi_scaffold_cli.generator import (
 )
 from fastapi_scaffold_cli.module_generator import add_module, build_names
 from fastapi_scaffold_cli.module_remover import apply_removal, plan_removal
+from fastapi_scaffold_cli.skills import SKILLS, sync_skills
 from fastapi_scaffold_cli.updater import cleanup_old_executable, self_update
 
 OVERVIEW = f"""fastapi-scaffold {__version__} — FastAPI 大型项目脚手架
@@ -25,6 +26,7 @@ OVERVIEW = f"""fastapi-scaffold {__version__} — FastAPI 大型项目脚手架
   new <目录>        创建新项目
   add <模块名>      在当前项目新增业务模块（实体 / DTO / 用例 / ORM / 仓储 / 路由 / 迁移 / 测试）
   remove <模块名>   从当前项目删除业务模块，并撤销它的注册
+  skills            更新项目 skills/ 下的上游规范（FastAPI 官方 SKILL 等）
   update            把 fastapi-scaffold 更新到最新版本
   info              显示版本与内置模板位置
 
@@ -33,6 +35,7 @@ OVERVIEW = f"""fastapi-scaffold {__version__} — FastAPI 大型项目脚手架
   cd order-service
   fastapi-scaffold add orders --label 订单
   fastapi-scaffold remove orders --dry-run
+  fastapi-scaffold skills
   fastapi-scaffold update
 
 查看某个命令的全部参数：fastapi-scaffold <命令> --help
@@ -58,6 +61,11 @@ _EXAMPLES = {
   fastapi-scaffold remove orders --dry-run          # 先预览要删除和修改的内容
   fastapi-scaffold remove orders                    # 确认后删除，迁移保留
   fastapi-scaffold remove orders --purge-migration  # 刚 add、还没执行过迁移时，连迁移一起删""",
+    "skills": """示例（在项目根目录执行）：
+  fastapi-scaffold skills                # 下载上游最新规范，覆盖 skills/ 下的本地副本
+  fastapi-scaffold skills --check        # 只检查有没有更新，不写文件
+  fastapi-scaffold skills --diff         # 显示与上游规范的差异，不写文件
+  fastapi-scaffold skills --mirror       # GitHub 访问慢时使用加速源""",
     "update": """示例：
   fastapi-scaffold update                # 更新到最新版
   fastapi-scaffold update --check        # 只检查
@@ -219,11 +227,34 @@ def build_parser() -> tuple[
     )
     update.add_argument("--force", action="store_true", help="即使版本相同也重新安装")
 
+    skills = command("skills", "更新项目 skills/ 下的上游规范（覆盖本地副本）")
+    skills.add_argument(
+        "--check", action="store_true", help="只检查，有更新时退出码为 1"
+    )
+    skills.add_argument(
+        "--diff", action="store_true", help="显示差异，不写文件，有更新时退出码为 1"
+    )
+    skills.add_argument(
+        "--path",
+        type=Path,
+        default=Path.cwd(),
+        metavar="目录",
+        help="项目根目录，默认当前目录",
+    )
+    skills.add_argument(
+        "--mirror",
+        nargs="?",
+        const="1",
+        metavar="URL",
+        help="使用加速源下载（默认 gh-proxy.com，也可指定地址），失败时回退直连",
+    )
+
     info = command("info", "显示版本与内置模板位置")
     return parser, {
         "new": new,
         "add": add,
         "remove": remove,
+        "skills": skills,
         "update": update,
         "info": info,
     }
@@ -255,6 +286,7 @@ def _run_new(args: argparse.Namespace) -> int:
         "  uv run python -m src.main\n"
         "  fastapi-scaffold add orders --label 订单   # 新增业务模块\n"
         "\n数据库 / Redis 默认不使用；需要时在 config.toml 中开启，在 .env 中填写连接地址（见 README.md）\n"
+        "LLM 默认关闭。需要时在 config.toml 设置 [llm] enabled = true 并配置模型，在 .env 填写模型密钥。\n"
         "开发规范见 AGENTS.md（AI 编码助手会自动读取）"
     )
     return 0
@@ -357,6 +389,35 @@ def _run_remove(args: argparse.Namespace) -> int:
     return 0
 
 
+_SKILL_STATE = {"new": "新增", "changed": "有更新", "same": "已是最新"}
+
+
+def _run_skills(args: argparse.Namespace) -> int:
+    print("正在下载上游规范 ...")
+    results = sync_skills(
+        args.path, check_only=args.check, show_diff=args.diff, mirror=args.mirror
+    )
+    for item in results:
+        label = _SKILL_STATE[item.state]
+        suffix = "，已覆盖" if item.written else ""
+        print(f"  {label}{suffix}  {item.path}  ← {SKILLS[item.name][0]}")
+        if item.diff:
+            print(item.diff)
+    if args.check or args.diff:
+        pending = any(item.state != "same" for item in results)
+        print(
+            "有更新，执行 fastapi-scaffold skills 覆盖本地副本"
+            if pending
+            else "本地副本已是最新"
+        )
+        return int(pending)
+    elif any(r.written for r in results):
+        print("请对照更新后的文件检查 AGENTS.md 第 6、7 节的摘编是否需要同步")
+    else:
+        print("本地副本已是最新")
+    return 0
+
+
 def _run_update(args: argparse.Namespace) -> int:
     exe = Path(sys.executable) if getattr(sys, "frozen", False) else None
     if not args.check:
@@ -389,6 +450,7 @@ def main(argv: list[str] | None = None) -> int:
         "new": _run_new,
         "add": _run_add,
         "remove": _run_remove,
+        "skills": _run_skills,
         "update": _run_update,
     }
     try:

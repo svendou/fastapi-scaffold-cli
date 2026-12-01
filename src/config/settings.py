@@ -104,14 +104,21 @@ class LLMModelSettings(BaseModel):
 
 
 class LLMSettings(BaseModel):
-    """可配置多个模型，调用时用 model_name 选择；不传时使用 default。"""
+    """大模型默认关闭，关闭时不初始化。开启后可配置多个模型，调用时用 model_name 选择；不传时使用 default。"""
 
+    enabled: bool = False
     default: str | None = None
     timeout_seconds: float = 120
+    retry_attempts: int = Field(default=2, ge=1)
     models: dict[str, LLMModelSettings] = Field(default_factory=dict)
 
     @model_validator(mode="after")
     def _check_default(self) -> Self:
+        if self.enabled and not self.models:
+            raise ValueError(
+                "llm.enabled=true 时至少配置一个模型：在 config.toml 中添加 [llm.models.<名称>]（model、base_url），"
+                "并在 .env 中填写 LLM__MODELS__<名称>__API_KEY"
+            )
         if not self.default:
             self.default = None
         elif self.default not in self.models:

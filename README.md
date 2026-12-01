@@ -114,6 +114,7 @@ uv tool install "git+https://github.com/svendou/fastapi-scaffold-cli#subdirector
 fastapi-scaffold new <目录>        创建新项目
 fastapi-scaffold add <模块名>      在当前项目新增业务模块
 fastapi-scaffold remove <模块名>   删除 add 添加的业务模块
+fastapi-scaffold skills            下载最新 FastAPI 和 Python 规范，覆盖项目 skills/ 下的副本
 fastapi-scaffold update            更新 fastapi-scaffold 到最新版本
 fastapi-scaffold info              显示版本与内置模板位置
 ```
@@ -254,5 +255,6 @@ AGENTS.md 同时包含项目的架构与开发规范，所以 AI 生成的代码
 ```bash
 uv sync && uv run pytest                         # 模板项目测试（SQLite，无需外部服务）
 uv run --project cli pytest cli/tests            # CLI 测试
-python scripts/check_skills.py --diff            # 检查上游 FastAPI / Python skill 是否更新
+fastapi-scaffold skills --diff                   # 比较上游规范与项目内置副本
+fastapi-scaffold skills                          # 下载并覆盖 skills/ 下的两份文件
 ```

@@ -51,13 +51,16 @@ echo = false
 enabled = false
 max_connections = 50
 
-# ---- 大模型：可配置多个，代码里用 model_name 选择（llm.chat(messages, model_name="qwen")）
+# ---- 大模型（LangChain，结构化输出）：默认关闭，关闭时不初始化。需要时把 enabled 改为 true，
+#   并至少配置一个模型。可配置多个，代码里用 model_name 选择：llm.generate(..., model_name="qwen")
 #   每个模型一段 [llm.models.<名称>]：model 是服务商的模型 ID，base_url 是 OpenAI 兼容接口地址
 #   密钥不写在这里，放 .env：LLM__MODELS__<名称大写>__API_KEY=sk-xxx
 #   名称建议只用小写字母、数字、下划线（环境变量名里不能有 - 和 .）
 [llm]
+enabled = false
 default = ""                      # 不传 model_name 时使用的模型名称；留空则调用时必须指定
 timeout_seconds = 120             # 默认超时（秒），单个模型可用 timeout_seconds 覆盖
+retry_attempts = 2                # 调用失败或结构校验失败时的最大尝试次数
 
 # 示例：取消注释并按需修改，可以添加任意多个
 # [llm.models.qwen]

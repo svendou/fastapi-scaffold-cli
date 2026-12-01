@@ -14,12 +14,12 @@
 | FastAPI 官方 SKILL | https://github.com/fastapi/fastapi/blob/master/fastapi/.agents/skills/fastapi/SKILL.md |
 | Python Patterns SKILL | https://github.com/affaan-m/ECC/blob/main/skills/python-patterns/SKILL.md |
 
-检查上游是否更新（Windows / Linux / macOS 通用，CI 每周自动执行 `.github/workflows/skills-check.yml`）：
+新项目自带本次发布下载的 [FastAPI 规范](skills/fastapi.md) 和 [Python Patterns 规范](skills/python-patterns.md)，生成时可离线使用。在项目根目录手动运行以下命令可更新本地副本。
 
 ```bash
-python scripts/check_skills.py           # 有更新时退出码为 1
-python scripts/check_skills.py --diff    # 查看与本地快照 scripts/skill_snapshots/ 的差异
-python scripts/check_skills.py --update  # 同步本文件后刷新哈希与快照
+fastapi-scaffold skills          # 下载两份上游规范，覆盖 skills/ 下的本地副本
+fastapi-scaffold skills --check  # 仅检查，有更新时退出码为 1
+fastapi-scaffold skills --diff   # 查看差异，有更新时退出码为 1
 ```
 
 与上游的有意偏离：官方 skill 推荐 SQLModel，本项目使用 **SQLAlchemy 2.0**。原因是大型项目需要 ORM 模型、领域实体、DTO 三者解耦，SQLModel 把它们合成一个类，不利于分层。
@@ -84,7 +84,7 @@ fastapi-app/
 │       └── routers/            # health.py；业务路由由 add 生成
 ├── alembic/                    # 迁移（异步引擎，地址来自配置）
 ├── tests/                      # SQLite 临时库，无需外部服务
-├── scripts/                    # check_skills.py（上游规范同步）
+├── skills/                     # fastapi.md、python-patterns.md，由 fastapi-scaffold skills 更新
 ├── config.toml                 # 非敏感默认配置
 ├── .env.example                # 敏感配置模板
 ├── Dockerfile · compose.yml · deploy.sh
@@ -372,7 +372,7 @@ fastapi-scaffold new ./order-service --title "订单服务" --port 18090
 
 **出站 HTTP**：只用注入的 `HttpClientDep`（共享连接池），外部异常转换为 `IntegrationError`。
 
-**大模型（LLM）**：可以同时配置多个模型（通义、DeepSeek、GPT……），调用时用名称选择。
+**大模型（LLM）**：`config.toml` 的 `[llm] enabled` 默认为 `false`。关闭时跳过 LLM 初始化，使用 `LanguageModelDep` 的接口返回 503 `FEATURE_DISABLED`。开启后在应用启动时创建共享适配器，按名称调用模型。
 
 - 配置：`config.toml` 中每个模型一段 `[llm.models.<名称>]`，写 `model`（服务商的模型 ID）和 `base_url`（OpenAI 兼容接口地址），
   可选 `timeout_seconds`；`[llm] default` 指定不传名称时用哪个（留空则调用时必须指定）
@@ -381,6 +381,7 @@ fastapi-scaffold new ./order-service --title "订单服务" --port 18090
 
 ```toml
 [llm]
+enabled = true
 default = "qwen"
 
 [llm.models.qwen]
@@ -404,7 +405,7 @@ reply = await llm.chat(messages)
 reply = await llm.chat(messages, model_name="gpt")
 ```
 
-- 错误：名称不存在 → `InvalidInputError`（提示里列出已配置的模型）；没配置任何模型或缺少密钥 → `FeatureDisabledError`（提示要设置的变量名）；
+- 错误：开启时至少要配置一个模型，否则启动校验失败。名称不存在 → `InvalidInputError`（提示里列出已配置的模型）；调用时缺少密钥 → `FeatureDisabledError`（提示要设置的变量名）；
   调用失败 → `IntegrationError`
 
 **配置**：优先级 `环境变量 > .env > config.toml > 代码默认值`；嵌套用双下划线（`SERVER__PORT`）。密钥只放 `.env`，类型用 `SecretStr`。`APP__ENV=prod` 时启动校验密钥强度、禁止 CORS `*`、关闭 `/docs`。

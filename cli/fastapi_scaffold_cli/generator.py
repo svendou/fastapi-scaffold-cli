@@ -58,8 +58,13 @@ def _replace_tokens(text: str, opts: ProjectOptions) -> str:
 def _copy_template(template: Path, opts: ProjectOptions) -> int:
     count = 0
     for src in iter_template_files(template):
-        dest = opts.target / src.relative_to(template)
+        relative = src.relative_to(template)
+        dest = opts.target / relative
         dest.parent.mkdir(parents=True, exist_ok=True)
+        if relative.parts[0] == "skills":
+            shutil.copy(src, dest)
+            count += 1
+            continue
         raw = src.read_bytes()
         try:
             text = raw.decode("utf-8")
@@ -98,6 +103,9 @@ uv run python -m src.main
 - 接口文档：http://localhost:{opts.port}/docs
 - 健康检查：http://localhost:{opts.port}/health/ready
 
+本地开发规范随项目保存在 `skills/fastapi.md` 和 `skills/python-patterns.md`。
+在项目根目录执行 `fastapi-scaffold skills` 可下载上游版本并覆盖这两份文件。
+
 ## 新增业务模块
 
 项目骨架里没有任何业务模块（没有登录、用户、示例数据）。需要时在项目根目录用命令生成：
@@ -131,6 +139,12 @@ REDIS__URL=redis://:password@host:6379/0
 ```
 
 表结构由本项目管理时，执行 `uv run alembic upgrade head` 建表；连接已有的库则不需要。
+
+## 按需启用大模型
+
+`config.toml` 的 `[llm]` 默认使用 `enabled = false`。需要调用大模型时，改为
+`enabled = true`，取消注释所需的 `[llm.models.<名称>]` 配置，并在 `.env` 填写对应的
+`LLM__MODELS__<名称大写>__API_KEY`。重启服务后即可通过 `LanguageModelDep` 使用。
 """
     (opts.target / "README.md").write_text(readme, encoding="utf-8", newline="")
 

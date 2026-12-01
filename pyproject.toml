@@ -13,6 +13,9 @@ dependencies = [
     "aiomysql>=0.2",   # MySQL：DATABASE__URL=mysql+aiomysql://...?charset=utf8mb4
     "alembic>=1.14",
     "redis>=5.2",  # 开启 [redis] 时使用
+    # 大模型（[llm] enabled = true 时使用）
+    "langchain-core>=1.2",
+    "langchain-openai>=1.1.11",
     # 基础设施
     "httpx>=0.28",
     "loguru>=0.7.3",
@@ -42,6 +45,9 @@ line-length = 88
 src = ["."]  # 项目根目录下的 src / tests 都是一方包
 # 脚手架仓库里的 add 样板（新项目里没有这个目录）：它们的路径不是项目根目录，由生成项目后的 lint 检查
 extend-exclude = ["scaffold_samples"]
+
+[tool.ruff.format]
+exclude = ["skills/*.md"]  # 保留上游规范原文，供 skills --check 逐份比对
 
 [tool.ruff.lint]
 select = ["E", "F", "W", "I", "N", "UP", "B", "SIM", "ASYNC", "S", "RUF"]

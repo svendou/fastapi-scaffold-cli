@@ -15,7 +15,6 @@ from redis.asyncio import Redis
 from src.application.errors import FeatureDisabledError
 from src.application.ports import LanguageModel, UnitOfWork
 from src.config.settings import Settings
-from src.infra.adapters.llm import OpenAICompatibleLLM
 from src.infra.db.unit_of_work import SqlAlchemyUnitOfWork
 
 # 无 I/O 的取值依赖使用 async def：直接在事件循环中执行，避免线程池调度开销
@@ -55,10 +54,14 @@ RedisDep = Annotated[Redis, Depends(get_redis)]
 HttpClientDep = Annotated[httpx.AsyncClient, Depends(get_http_client)]
 
 
-async def get_language_model(
-    http: HttpClientDep, settings: SettingsDep
-) -> LanguageModel:
-    return OpenAICompatibleLLM(http, settings.llm)
+async def get_language_model(request: Request) -> LanguageModel:
+    llm = request.app.state.language_model
+    if llm is None:
+        raise FeatureDisabledError(
+            "大模型未启用：在 config.toml 的 [llm] 中设置 enabled = true，添加 [llm.models.<名称>]，"
+            "并在 .env 中填写 LLM__MODELS__<名称>__API_KEY"
+        )
+    return llm
 
 
 LanguageModelDep = Annotated[LanguageModel, Depends(get_language_model)]
