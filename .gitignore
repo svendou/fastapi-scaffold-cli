@@ -1,0 +1,35 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+
+# 敏感配置 —— 永远不提交（模板 .env.example 需要提交）
+.env
+.env.*
+!.env.example
+
+# 工具缓存
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+
+# 运行产物
+logs/
+backups/
+*.db
+.deploy.lock*
+
+# IDE / 系统
+.idea/
+.vscode/
+.DS_Store
+Thumbs.db
+
+# 打包产物（PyInstaller / 构建）
+build/
+dist/
+*.spec

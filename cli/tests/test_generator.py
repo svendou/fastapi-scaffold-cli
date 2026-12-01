@@ -1,0 +1,84 @@
+from pathlib import Path
+
+import pytest
+from fastapi_scaffold_cli.generator import GenerateError, ProjectOptions, generate
+from fastapi_scaffold_cli.main import main
+
+
+def _opts(target: Path, **kw) -> ProjectOptions:
+    return ProjectOptions(
+        target=target,
+        name=kw.get("name", "order-service"),
+        title=kw.get("title", "Order Service"),
+        port=kw.get("port", 19001),
+        force=kw.get("force", False),
+        git=False,
+        lock=False,
+    )
+
+
+def test_generate_project(tmp_path: Path) -> None:
+    target = tmp_path / "order-service"
+    generate(_opts(target))
+
+    assert (target / "src" / "main.py").is_file()
+    assert (target / "AGENTS.md").is_file()
+    assert (target / ".gitattributes").is_file()
+    # 脚手架自身的文件不进入新项目
+    assert not (target / "cli").exists()
+    assert not (target / ".github" / "workflows" / "release-cli.yml").exists()
+
+    pyproject = (target / "pyproject.toml").read_text(encoding="utf-8")
+    assert 'name = "order-service"' in pyproject
+    assert "19001" in (target / "config.toml").read_text(encoding="utf-8")
+    assert "Order Service" in (target / "README.md").read_text(encoding="utf-8")
+
+    env = (target / ".env").read_text(encoding="utf-8")
+    assert "CHANGE_ME" not in env
+    assert "AUTH__SECRET_KEY=" in env
+    # 模板中的 LF 换行被保留
+    assert b"\r\n" not in (target / "deploy.sh").read_bytes()
+
+
+def test_refuses_non_empty_dir(tmp_path: Path) -> None:
+    (tmp_path / "x.txt").write_text("x")
+    with pytest.raises(GenerateError):
+        generate(_opts(tmp_path))
+    generate(_opts(tmp_path, force=True))
+
+
+def test_invalid_name(tmp_path: Path) -> None:
+    with pytest.raises(GenerateError):
+        generate(_opts(tmp_path / "a", name="Bad_Name"))
+
+
+def test_cli_entry(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    code = main(["new", str(tmp_path / "demo-api"), "--no-git", "--no-lock"])
+    assert code == 0
+    assert "demo-api" in capsys.readouterr().out
+
+
+def test_cli_command_in_docs_is_not_rewritten(tmp_path: Path) -> None:
+    """AGENTS.md 里写的是 CLI 命令名，不能被当成模板占位符替换成项目名（曾经的 bug）。"""
+    target = tmp_path / "order-service"
+    generate(_opts(target))
+
+    agents = (target / "AGENTS.md").read_text(encoding="utf-8")
+    assert "fastapi-scaffold add-module orders" in agents
+    assert "order-service/" in agents  # 目录树标题被替换成了项目名
+    assert "order-service add-module" not in agents
+
+    # 模板占位符不能残留在任何文本文件里
+    for path in target.rglob("*"):
+        if path.is_file() and path.suffix in {
+            ".py",
+            ".toml",
+            ".yml",
+            ".sh",
+            ".md",
+            ".lock",
+            ".example",
+        }:
+            text = path.read_text(encoding="utf-8")
+            assert "fastapi-app" not in text, path
+            assert "FastAPI App" not in text, path

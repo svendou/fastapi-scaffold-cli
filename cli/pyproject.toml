@@ -1,0 +1,32 @@
+[project]
+name = "fastapi-scaffold-cli"
+dynamic = ["version"]
+description = "生成 FastAPI 大型项目脚手架的命令行工具"
+requires-python = ">=3.11"
+dependencies = []  # 仅使用标准库，保证打包后的单文件体积小、启动快
+
+[project.scripts]
+fastapi-scaffold = "fastapi_scaffold_cli.main:main"
+
+[dependency-groups]
+dev = ["pytest>=8.3"]
+
+[build-system]
+requires = ["hatchling>=1.25"]
+build-backend = "hatchling.build"
+
+[tool.hatch.version]
+path = "fastapi_scaffold_cli/__init__.py"
+
+[tool.hatch.build.targets.wheel]
+packages = ["fastapi_scaffold_cli"]
+
+[tool.hatch.build.targets.wheel.hooks.custom]
+path = "hatch_build.py"
+
+[tool.hatch.build.targets.sdist.hooks.custom]
+path = "hatch_build.py"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-ra"

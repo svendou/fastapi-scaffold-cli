@@ -1,0 +1,54 @@
+# 项目 CI：不依赖 Docker。测试使用 SQLite + 进程内缓存/队列，迁移校验同样基于 SQLite。
+name: CI
+
+on:
+  push:
+    branches: [main, develop]
+  pull_request:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  APP__ENV: test
+  REDIS__ENABLED: "false"
+  AUTH__SECRET_KEY: ci-only-secret-key-not-for-production-use
+
+jobs:
+  lint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: true
+      - run: uv sync --locked
+      - run: uv run ruff check .
+      - run: uv run ruff format --check .
+
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: true
+      - run: uv sync --locked
+      - run: uv run pytest
+
+  migrations:
+    name: migrations (upgrade / drift check / downgrade)
+    runs-on: ubuntu-latest
+    env:
+      DB_URL: sqlite+aiosqlite:///./ci_migrations.db
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: true
+      - run: uv sync --locked
+      - run: uv run alembic -x url="$DB_URL" upgrade head
+      # ORM 模型改了却没写迁移时失败
+      - run: uv run alembic -x url="$DB_URL" check
+      - run: uv run alembic -x url="$DB_URL" downgrade base

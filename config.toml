@@ -1,0 +1,77 @@
+# ============================================================
+# 非敏感默认配置（可提交 git）。密钥、密码一律放 .env。
+# 优先级：环境变量 > .env > 本文件 > 代码默认值
+# ============================================================
+
+cors_origins = ["http://localhost:3000", "http://localhost:5173"]
+
+[app]
+name = "FastAPI App"
+version = "0.1.0"
+env = "dev"                      # dev | test | prod；prod 关闭 /docs 并强制校验密钥
+max_body_size = 10485760          # 请求体上限 10 MiB
+
+[server]                          # uvicorn 启动参数，本地与容器共用
+host = "0.0.0.0"
+port = 18089
+reload = false
+workers = 1                       # 容器内通过 SERVER__WORKERS 调整
+backlog = 2048
+limit_max_requests = 10000        # worker 处理满 N 个请求后重启，回收内存
+timeout_keep_alive = 5
+timeout_graceful_shutdown = 30
+proxy_headers = true
+forwarded_allow_ips = "127.0.0.1" # 部署在网关后面时改为网关 IP
+access_log = false                # 由 RequestContextMiddleware 输出结构化访问日志
+
+[logging]
+level = "INFO"
+json_format = false               # 生产接入日志平台时设为 true
+# file_path = "logs/app.log"     # 容器内保持不写文件，只输出 stdout
+
+[http]
+timeout_seconds = 30
+max_connections = 100
+max_keepalive_connections = 20
+
+[auth]
+algorithm = "HS256"
+access_token_expire_minutes = 30
+refresh_token_expire_days = 7
+bcrypt_rounds = 12
+
+[database]
+url = "postgresql+asyncpg://app:app@localhost:5432/appdb"
+pool_size = 10
+max_overflow = 20
+pool_timeout = 30
+pool_recycle = 1800
+echo = false
+
+[redis]
+enabled = true                    # false：降级为进程内缓存/限流/任务队列（仅开发测试）
+url = "redis://localhost:6379/0"
+max_connections = 50
+
+[cache]
+default_ttl = 300
+item_ttl = 600
+
+[rate_limit]
+enabled = true
+default = { limit = 120, window_seconds = 60 }
+exempt_paths = ["/health/live", "/health/ready"]
+
+[rate_limit.rules]
+"/api/v1/auth/login" = { limit = 10, window_seconds = 60 }
+"/api/v1/auth/register" = { limit = 5, window_seconds = 60 }
+
+[tasks]
+max_jobs = 10
+job_timeout_seconds = 300
+keep_result_seconds = 3600
+
+[llm]
+base_url = "https://api.openai.com/v1"
+default_model = "gpt-4o-mini"
+timeout_seconds = 120

@@ -1,0 +1,42 @@
+# 统一换行符：文本文件入库统一 LF，Windows 检出不变
+* text=auto eol=lf
+
+# Windows 专用脚本保持 CRLF
+*.bat text eol=crlf
+*.cmd text eol=crlf
+*.ps1 text eol=crlf
+
+# Shell 脚本强制 LF（bash 解释 CRLF 会报错）
+*.sh text eol=lf
+
+# Python / 配置
+*.py text
+*.toml text
+*.yml text
+*.yaml text
+*.json text
+*.md text
+*.ini text
+*.cfg text
+*.mako text
+
+# 环境模板
+*.env* text
+
+# 二进制文件：不做换行转换
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.gif binary
+*.ico binary
+*.pdf binary
+*.docx binary
+*.xlsx binary
+*.pptx binary
+*.zip binary
+*.gz binary
+*.whl binary
+uv.lock text linguist-generated=true
+
+# Git 语言统计忽略
+docs/* linguist-documentation

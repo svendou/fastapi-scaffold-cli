@@ -1,0 +1,161 @@
+"""项目生成逻辑。"""
+
+import re
+import secrets
+import shutil
+import subprocess
+import sys
+from dataclasses import dataclass
+from pathlib import Path
+
+from fastapi_scaffold_cli.template_files import iter_template_files
+
+TEMPLATE_NAME = "fastapi-app"
+TEMPLATE_TITLE = "FastAPI App"
+TEMPLATE_PORT = "18089"
+NAME_PATTERN = re.compile(r"^[a-z][a-z0-9]*(-[a-z0-9]+)*$")
+
+
+class GenerateError(Exception):
+    pass
+
+
+@dataclass(frozen=True, slots=True)
+class ProjectOptions:
+    target: Path
+    name: str
+    title: str
+    port: int
+    force: bool = False
+    git: bool = True
+    lock: bool = True
+
+
+def find_template_dir() -> Path:
+    """模板查找顺序：PyInstaller 解包目录 → 安装包内 → 源码仓库（开发模式）。"""
+    package_dir = Path(__file__).resolve().parent
+    candidates = []
+    if getattr(sys, "frozen", False) and hasattr(sys, "_MEIPASS"):
+        candidates.append(Path(sys._MEIPASS) / "fastapi_scaffold_cli" / "template")
+    candidates.append(package_dir / "template")
+    candidates.append(package_dir.parents[1])  # cli/fastapi_scaffold_cli → 仓库根目录
+    for candidate in candidates:
+        if (candidate / "src" / "main.py").is_file() and (
+            candidate / "AGENTS.md"
+        ).is_file():
+            return candidate
+    raise GenerateError("找不到内置模板，请重新安装 fastapi-scaffold")
+
+
+def _replace_tokens(text: str, opts: ProjectOptions) -> str:
+    return (
+        text.replace(TEMPLATE_NAME, opts.name)
+        .replace(TEMPLATE_NAME.replace("-", "_"), opts.name.replace("-", "_"))
+        .replace(TEMPLATE_TITLE, opts.title)
+        .replace(TEMPLATE_PORT, str(opts.port))
+    )
+
+
+def _copy_template(template: Path, opts: ProjectOptions) -> int:
+    count = 0
+    for src in iter_template_files(template):
+        dest = opts.target / src.relative_to(template)
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        raw = src.read_bytes()
+        try:
+            text = raw.decode("utf-8")
+        except UnicodeDecodeError:
+            dest.write_bytes(raw)  # 二进制文件原样复制
+        else:
+            # newline="" 保留模板中的 LF，不让 Windows 改写成 CRLF
+            dest.write_text(_replace_tokens(text, opts), encoding="utf-8", newline="")
+        shutil.copymode(src, dest)
+        count += 1
+    return count
+
+
+def _write_env(opts: ProjectOptions) -> None:
+    example = opts.target / ".env.example"
+    if not example.is_file():
+        return
+    pg_password = secrets.token_hex(16)
+    redis_password = secrets.token_hex(16)
+    values = {
+        "AUTH__SECRET_KEY": secrets.token_urlsafe(48),
+        "POSTGRES_PASSWORD": pg_password,
+        "REDIS_PASSWORD": redis_password,
+        "DATABASE__URL": f"postgresql+asyncpg://app:{pg_password}@localhost:5432/appdb",
+        "REDIS__URL": f"redis://:{redis_password}@localhost:6379/0",
+    }
+    lines = []
+    for line in example.read_text(encoding="utf-8").splitlines():
+        key = line.split("=", 1)[0].strip()
+        lines.append(f"{key}={values[key]}" if key in values and "=" in line else line)
+    (opts.target / ".env").write_text(
+        "\n".join(lines) + "\n", encoding="utf-8", newline=""
+    )
+
+
+def _write_readme(opts: ProjectOptions) -> None:
+    readme = f"""# {opts.title}
+
+> 由 fastapi-scaffold 生成。架构说明、开发规范、常用命令见 [AGENTS.md](AGENTS.md)。
+> 本文件归业务所有，可以随意改写；脚手架规范只维护在 AGENTS.md 中。
+
+## 快速开始
+
+```bash
+uv sync
+docker compose up -d postgres redis   # 或在 .env 中设置 REDIS__ENABLED=false 跳过 Redis
+uv run alembic upgrade head
+uv run python -m src.main
+```
+
+- 接口文档：http://localhost:{opts.port}/docs
+- 健康检查：http://localhost:{opts.port}/health/ready
+"""
+    (opts.target / "README.md").write_text(readme, encoding="utf-8", newline="")
+
+
+def run_command(cmd: list[str], cwd: Path) -> bool:
+    try:
+        subprocess.run(cmd, cwd=cwd, check=True, capture_output=True)  # noqa: S603
+    except (OSError, subprocess.CalledProcessError):
+        return False
+    return True
+
+
+def generate(opts: ProjectOptions) -> list[str]:
+    """生成项目，返回需要提示用户的注意事项。"""
+    if not NAME_PATTERN.match(opts.name):
+        raise GenerateError(
+            "项目名只能包含小写字母、数字和连字符，且以字母开头，如 order-service"
+        )
+    if opts.target.exists() and any(opts.target.iterdir()) and not opts.force:
+        raise GenerateError(f"目录 {opts.target} 非空，使用 --force 覆盖")
+
+    template = find_template_dir()
+    opts.target.mkdir(parents=True, exist_ok=True)
+    count = _copy_template(template, opts)
+    _write_env(opts)
+    _write_readme(opts)
+
+    notes = [f"已生成 {count + 2} 个文件，.env 已写入随机密钥"]
+    uv = shutil.which("uv")
+    if opts.lock:
+        if uv and run_command([uv, "lock"], opts.target):
+            notes.append("已执行 uv lock")
+        else:
+            notes.append("未能执行 uv lock，请安装 uv 后在项目目录手动运行")
+    git = shutil.which("git")
+    if opts.git and git and not (opts.target / ".git").exists():
+        ok = run_command([git, "init", "-b", "main"], opts.target)
+        # Windows 上没有可执行位，需要显式写进 git 索引，部署到 Linux 后才能直接执行
+        ok = ok and run_command([git, "add", "-A"], opts.target)
+        ok = ok and run_command(
+            [git, "update-index", "--chmod=+x", "deploy.sh"], opts.target
+        )
+        notes.append(
+            "已初始化 git 仓库并暂存全部文件" if ok else "git 初始化失败，请手动执行"
+        )
+    return notes

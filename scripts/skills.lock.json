@@ -1,0 +1,16 @@
+{
+  "skills": {
+    "fastapi": {
+      "url": "https://github.com/fastapi/fastapi/blob/master/fastapi/.agents/skills/fastapi/SKILL.md",
+      "raw_url": "https://raw.githubusercontent.com/fastapi/fastapi/master/fastapi/.agents/skills/fastapi/SKILL.md",
+      "sha256": "5ed2a4cfc0f13129a201ea624fa9756f4936be39aa5dc73a16f904ac2774d0c1",
+      "checked_at": "2026-12-01"
+    },
+    "python-patterns": {
+      "url": "https://github.com/affaan-m/ECC/blob/main/skills/python-patterns/SKILL.md",
+      "raw_url": "https://raw.githubusercontent.com/affaan-m/ECC/main/skills/python-patterns/SKILL.md",
+      "sha256": "103e0130dac33a49d26705fc5a2df804980fcab6a0138d65bc7f370a987d49f6",
+      "checked_at": "2026-12-01"
+    }
+  }
+}

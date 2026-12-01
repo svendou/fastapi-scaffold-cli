@@ -1,0 +1,211 @@
+# fastapi-scaffold-cli
+
+一条命令生成 **FastAPI 大型后端项目**，再用另一条命令往项目里加业务模块。
+支持 Linux / macOS / Windows，单个可执行文件，**模板已内置，生成项目不需要联网**。
+
+生成的项目包含：分层架构（domain / application / infra / api）、PostgreSQL + SQLAlchemy 2.0 async + Alembic、
+Redis 缓存与限流、ARQ 后台任务、JWT 认证、统一响应与异常、结构化日志、Docker 两阶段构建、
+带自动回滚的 `deploy.sh`、无 Docker 的 GitHub Actions CI，以及给 AI 编码助手读的 `AGENTS.md`。
+
+---
+
+## 1. 安装
+
+和 uv 一样，**每个系统一条命令**：自动识别系统与架构、校验 SHA-256，并装进系统本来就在 PATH 里的目录，不需要改环境变量。
+命令名是 `fastapi-scaffold`。
+
+### 一键安装
+
+**macOS 和 Linux**
+
+```bash
+curl -LsSf https://raw.githubusercontent.com/svendou/fastapi-scaffold-cli/main/install.sh | sh
+```
+
+**Windows**（CMD 和 PowerShell 里都能直接运行，不需要管理员权限）
+
+```powershell
+powershell -ExecutionPolicy ByPass -c "irm https://raw.githubusercontent.com/svendou/fastapi-scaffold-cli/main/install.ps1 | iex"
+```
+
+### 加速源一键安装
+
+GitHub 访问慢或连不上时（常见于中国大陆网络）用这组命令，下载走公共加速代理 `gh-proxy.com`：
+
+**macOS 和 Linux**
+
+```bash
+curl -LsSf https://gh-proxy.com/https://raw.githubusercontent.com/svendou/fastapi-scaffold-cli/main/install.sh | sh -s -- --mirror
+```
+
+**Windows**（CMD 和 PowerShell 里都能直接运行）
+
+```powershell
+powershell -ExecutionPolicy ByPass -c "[Environment]::SetEnvironmentVariable('FASTAPI_SCAFFOLD_MIRROR','1'); irm https://gh-proxy.com/https://raw.githubusercontent.com/svendou/fastapi-scaffold-cli/main/install.ps1 | iex"
+```
+
+- 加速源失败时**自动回退直连 GitHub**，不会因为代理挂了而装不上
+- 校验文件（很小）优先从 GitHub 直连获取：只要直连可达，即使程序文件经过第三方代理，被篡改也会校验失败；
+  如果直连也不通，校验文件同样来自加速源，此时只能防下载损坏，**不能防代理被篡改**，脚本会明确提示
+- 公共加速代理是第三方服务，可能随时失效。换一个：`FASTAPI_SCAFFOLD_MIRROR=https://其它加速源地址`
+  （macOS / Linux 在 `| sh` 前面加这个变量，Windows 把上面命令里的 `'1'` 换成地址）
+
+> 仓库必须是**公开**的：私有仓库的 Release 和 raw 地址无法匿名下载，上面的命令会失败。
+> 想先看脚本再执行：[`install.sh`](install.sh) / [`install.ps1`](install.ps1)，只做“下载 → 校验 → 复制到下表位置”。
+
+| 系统 | 安装位置 | 说明 |
+|------|---------|------|
+| Linux | `/usr/local/bin/fastapi-scaffold` | 支持 x64 / arm64；没有写权限时自动用 `sudo`（会提示输入密码），没有 `sudo` 则装到 `~/.local/bin` |
+| macOS | `/usr/local/bin/fastapi-scaffold` | 支持 Apple Silicon；Intel Mac 请用文末的“其他安装方式” |
+| Windows | `%LOCALAPPDATA%\Microsoft\WindowsApps\fastapi-scaffold.exe` | 支持 x64（ARM 版 Windows 可运行）；该目录默认就在 PATH 中 |
+
+装完如果当前终端提示找不到命令，关掉重开一个即可。
+
+### 验证、升级、卸载
+
+```bash
+fastapi-scaffold --version
+```
+
+- **升级**：重新执行上面的安装命令即可（程序正在运行时先关掉它）
+- **卸载**：
+  - macOS / Linux：`curl -LsSf https://raw.githubusercontent.com/svendou/fastapi-scaffold-cli/main/install.sh | sh -s -- uninstall`
+  - Windows：`Remove-Item (Get-Command fastapi-scaffold).Source`
+
+### 其他可选项（环境变量）
+
+| 环境变量 | 作用 |
+|---------|------|
+| `FASTAPI_SCAFFOLD_VERSION` | 安装指定版本，如 `0.2.0`；默认最新版 |
+| `FASTAPI_SCAFFOLD_INSTALL_DIR` | 自定义安装目录 |
+| `FASTAPI_SCAFFOLD_MIRROR` | `1` 使用默认加速源，或填自定义加速源地址 |
+| `FASTAPI_SCAFFOLD_BASE_URL` | 自建下载地址（目录下需有同名文件和 `SHA256SUMS.txt`），优先级最高 |
+| `FASTAPI_SCAFFOLD_SKIP_VERIFY` | `1` 跳过 SHA-256 校验（不推荐） |
+
+```bash
+# macOS 和 Linux：指定版本
+curl -LsSf https://raw.githubusercontent.com/svendou/fastapi-scaffold-cli/main/install.sh | FASTAPI_SCAFFOLD_VERSION=0.2.0 sh
+```
+
+```powershell
+# Windows：指定版本
+powershell -ExecutionPolicy ByPass -c "[Environment]::SetEnvironmentVariable('FASTAPI_SCAFFOLD_VERSION','0.2.0'); irm https://raw.githubusercontent.com/svendou/fastapi-scaffold-cli/main/install.ps1 | iex"
+```
+
+### 其他安装方式
+
+- **手动安装**：在 [Releases](https://github.com/svendou/fastapi-scaffold-cli/releases/latest) 下载对应系统的文件，重命名为 `fastapi-scaffold`（Windows 为 `fastapi-scaffold.exe`），放进上表的安装位置即可
+- **从源码安装**（已装 [uv](https://docs.astral.sh/uv/)，Intel Mac 用这个）：
+
+```bash
+uv tool install "git+https://github.com/svendou/fastapi-scaffold-cli#subdirectory=cli"
+```
+
+---
+
+## 2. 使用
+
+### 创建项目
+
+```bash
+fastapi-scaffold new ./order-service                         # 项目名默认取目录名
+fastapi-scaffold new ./order-service --title "订单服务" --port 18090
+```
+
+执行后会：复制模板 → 替换项目名/端口 → 生成带**随机密钥**的 `.env` → 写入业务 README →
+执行 `uv lock` → `git init`（已暂存，未提交）并把 `deploy.sh` 标记为可执行。
+
+| 参数 | 说明 | 默认 |
+|------|------|------|
+| `--name` | 项目名（小写字母/数字/连字符） | 目录名 |
+| `--title` | 展示名称 | 由项目名生成 |
+| `--port` | 服务端口 | `18089` |
+| `--force` | 目录非空时仍然写入 | 否 |
+| `--no-git` / `--no-lock` | 不初始化 git / 不执行 `uv lock` | |
+
+然后：
+
+```bash
+cd order-service
+uv sync
+docker compose up -d postgres redis      # 没有 Docker 时在 .env 加 REDIS__ENABLED=false
+uv run alembic upgrade head
+uv run python -m src.main                # http://localhost:18089/docs
+```
+
+生成的项目需要 [uv](https://docs.astral.sh/uv/) 与 Python 3.11+；CLI 本身不依赖它们。
+
+### 新增业务模块
+
+在项目根目录执行：
+
+```bash
+fastapi-scaffold add-module orders --label 订单           # 模块名用复数、小写下划线
+fastapi-scaffold add-module line_items --singular line_item
+fastapi-scaffold add-module orders --dry-run               # 只预览，不写文件
+```
+
+一条命令生成 8 个文件（实体 / DTO / 用例 / ORM 模型 / 仓储 / 路由 / 建表迁移 / 测试），
+并自动注册到路由、仓储协议、UnitOfWork、依赖注入和模型表。新文件由模板里的 `items` 样板渲染而来。
+单数形式按英文规则推断（`categories → category`），推断不了或不对时用 `--singular` 指定。
+详细约定见生成项目里的 `AGENTS.md` 第 4 节。
+
+### 其他命令
+
+```bash
+fastapi-scaffold info            # 版本与内置模板位置
+```
+
+---
+
+## 3. 让 AI 助手会用它
+
+**不需要单独安装任何东西。** 每个生成的项目根目录都有 `AGENTS.md`，Claude Code、Cursor、Codex、Copilot 等 AI 编码助手进入项目时会自动读取它。
+里面第 4 节写明了命令行工具怎么用：比如你对 AI 说“新增一个订单模块”，它读到这一节后会自己执行
+`fastapi-scaffold add-module orders --label 订单`，再按业务修改字段、补迁移、跑测试，而不是手写十几个文件。
+
+AGENTS.md 同时包含项目的架构与开发规范，所以 AI 生成的代码会遵守同一套分层、命名、事务、缓存和接口文档约定。
+如果 AI 发现本机没有 `fastapi-scaffold`，AGENTS.md 里也写了安装命令（会先征得你的同意）。
+
+> 创建**新项目**（`new`）发生在项目目录出现之前，此时还没有 AGENTS.md，需要你自己执行第 2 节的命令；
+> 之后的一切（新增模块、改代码、部署）AI 都可以按 AGENTS.md 完成。
+
+---
+
+## 4. 仓库结构
+
+| 路径 | 说明 |
+|------|------|
+| 根目录（除下面几项） | 项目模板本身，可以直接作为项目运行与测试 |
+| `cli/` | 命令行工具源码；构建 wheel / 可执行文件时把模板打进去 |
+| `install.sh` / `install.ps1` | 一行命令安装脚本（Linux·macOS / Windows），下载 Release 里的可执行文件 |
+| `.github/workflows/release-cli.yml` | 多平台测试 + PyInstaller 单文件打包；推送 `cli-v*` 标签时发布 Release |
+| `README.md`、`cli/`、`install.sh`、`install.ps1`、`release-cli.yml` | 脚手架自己的文件，**不会**被复制到新项目 |
+
+模板里的项目名占位符是 `fastapi-app` / `FastAPI App`，生成时会被替换成你的项目名；
+命令名 `fastapi-scaffold` 与此无关，不会被替换。
+
+## 5. 发布新版本
+
+```bash
+# 1. 修改 cli/fastapi_scaffold_cli/__init__.py 中的 __version__
+git tag cli-v0.2.0 && git push origin cli-v0.2.0
+```
+
+流水线会产出并上传：
+
+```
+fastapi-scaffold-cli-linux-x64          fastapi-scaffold-cli-linux-arm64（私有仓库可能没有）
+fastapi-scaffold-cli-macos-arm64        fastapi-scaffold-cli-windows-x64.exe
+fastapi-scaffold-cli-*.whl / *.tar.gz   SHA256SUMS.txt
+```
+
+`install.sh` / `install.ps1` 按这些文件名和 `SHA256SUMS.txt` 下载并校验，改名需要同步修改两个脚本。
+
+## 6. 维护模板
+
+```bash
+uv sync && uv run pytest                         # 模板项目测试（SQLite，无需外部服务）
+uv run --project cli pytest cli/tests            # CLI 测试
+python scripts/check_skills.py --diff            # 检查上游 FastAPI / Python skill 是否更新
+```
