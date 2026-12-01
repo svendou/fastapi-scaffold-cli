@@ -92,7 +92,7 @@ def build_parser() -> tuple[
     parser = _localize(
         argparse.ArgumentParser(
             prog="fastapi-scaffold",
-            description="生成 FastAPI 大型项目（分层架构 / PostgreSQL / Redis / ARQ / JWT / Docker 部署）",
+            description="生成 FastAPI 大型项目（分层架构 / PostgreSQL、MySQL 可选 / Redis 可选 / Docker 部署）",
             add_help=False,
             formatter_class=_Formatter,
         )
@@ -302,7 +302,7 @@ def _run_add(args: argparse.Namespace) -> int:
         print(
             "\n下一步：\n"
             "  uv run pytest   # 样板测试已一并生成（用临时 SQLite，不需要真实数据库）\n"
-            f"  接口：/api/v1/{names.plural}（需登录；字段按业务修改 DTO / 模型 / 迁移）"
+            f"  接口：/api/v1/{names.plural}（公开接口，没有登录校验；字段按业务修改 DTO / 模型 / 迁移）"
         )
         if not database_enabled(args.path.resolve()):
             print(

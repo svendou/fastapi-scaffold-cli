@@ -1,6 +1,5 @@
 # 部署编排：只部署应用本身，不部署数据库 / Redis。
 #   api      Web 服务（默认部署）
-#   worker   ARQ 后台任务进程（可选，需要 Redis）：在 .env 设置 COMPOSE_PROFILES=worker 后才会启动
 #   migrate  一次性数据库迁移，由 deploy.sh 在切换新版本前执行；未启用数据库时自动跳过
 #
 # 数据库与 Redis 由你自行提供：开关在 config.toml 的 [database] / [redis] enabled，
@@ -55,21 +54,6 @@ services:
     mem_limit: ${API_MEM_LIMIT:-1g} # 超限会被 OOMKill 并由 restart 策略拉起，防止泄漏拖垮宿主机
     cpus: ${API_CPUS:-2}
     pids_limit: 512
-
-  worker:
-    <<: *app
-    profiles: ["worker"]            # 默认不启动；需要 Redis
-    command: ["arq", "src.infra.tasks.worker.WorkerSettings"]
-    restart: unless-stopped
-    healthcheck:
-      test: ["CMD", "arq", "--check", "src.infra.tasks.worker.WorkerSettings"]
-      interval: 30s
-      timeout: 10s
-      retries: 3
-      start_period: 30s
-    stop_grace_period: 60s
-    mem_limit: ${WORKER_MEM_LIMIT:-512m}
-    cpus: ${WORKER_CPUS:-1}
 
   migrate:
     <<: *app

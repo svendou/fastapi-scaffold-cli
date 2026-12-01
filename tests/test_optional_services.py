@@ -4,11 +4,10 @@ import pytest
 from httpx import ASGITransport, AsyncClient
 from pydantic import SecretStr, ValidationError
 
+from src.api.dependencies import UoWDep
 from src.config.settings import (
     AppSettings,
-    AuthSettings,
     DatabaseSettings,
-    RateLimitSettings,
     RedisSettings,
     Settings,
 )
@@ -62,22 +61,24 @@ async def test_app_runs_without_database() -> None:
     settings = Settings(
         _env_file=None,
         app=AppSettings(env="test"),
-        auth=AuthSettings(secret_key=SecretStr("t" * 48), bcrypt_rounds=4),
-        rate_limit=RateLimitSettings(enabled=False),
     )
     app = create_app(settings)
+
+    # 骨架里没有依赖数据库的业务接口，这里临时挂一个，验证数据库未启用时的行为
+    @app.get("/_probe", include_in_schema=False)
+    async def probe(uow: UoWDep) -> dict[str, bool]:
+        return {"ok": True}
+
     async with (
         app.router.lifespan_context(app),
         AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client,
     ):
         ready = await client.get("/health/ready")
         assert ready.status_code == 200
-        assert ready.json()["checks"] == {"cache": True}  # 未启用的数据库不检查
+        assert ready.json()["checks"] == {}  # 未启用的数据库、Redis 不检查
 
         # 依赖数据库的接口返回 503，并说明怎么开启
-        r = await client.post(
-            "/api/v1/auth/login", json={"email": "a@example.com", "password": "x"}
-        )
+        r = await client.get("/_probe")
         assert r.status_code == 503
         body = r.json()
         assert body["code"] == "FEATURE_DISABLED"

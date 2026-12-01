@@ -17,7 +17,6 @@ from pydantic_settings import (
 )
 
 ROOT_DIR = Path(__file__).resolve().parents[2]
-DEFAULT_SECRET_KEY = "CHANGE_ME"  # noqa: S105 - 占位值，生产环境启动时会被校验拒绝
 
 
 class AppSettings(BaseModel):
@@ -66,14 +65,6 @@ class HTTPSettings(BaseModel):
     max_keepalive_connections: int = 20
 
 
-class AuthSettings(BaseModel):
-    secret_key: SecretStr = SecretStr(DEFAULT_SECRET_KEY)
-    algorithm: str = "HS256"
-    access_token_expire_minutes: int = 30
-    refresh_token_expire_days: int = 7
-    bcrypt_rounds: int = Field(default=12, ge=4, le=16)
-
-
 class DatabaseSettings(BaseModel):
     """数据库默认关闭。开启后必须提供连接地址，项目不负责部署数据库。"""
 
@@ -92,8 +83,7 @@ class DatabaseSettings(BaseModel):
 
 
 class RedisSettings(BaseModel):
-    """Redis 默认关闭：缓存 / 限流 / 任务队列使用进程内实现（单进程有效，多 worker 间不共享）。
-    开启后必须提供连接地址，项目不负责部署 Redis。"""
+    """Redis 默认关闭，关闭时不连接。开启后必须提供连接地址，项目不负责部署 Redis。"""
 
     enabled: bool = False
     # 开关在 config.toml；地址在 .env 的 REDIS__URL 中填写，例：redis://:password@host:6379/0
@@ -101,31 +91,6 @@ class RedisSettings(BaseModel):
     max_connections: int = 50
     socket_timeout: float = 5
     socket_connect_timeout: float = 5
-
-
-class CacheSettings(BaseModel):
-    default_ttl: int = 300
-    item_ttl: int = 600
-
-
-class RateLimitRule(BaseModel):
-    limit: int = Field(ge=1)
-    window_seconds: int = Field(ge=1)
-
-
-class RateLimitSettings(BaseModel):
-    enabled: bool = True
-    default: RateLimitRule = RateLimitRule(limit=120, window_seconds=60)
-    rules: dict[str, RateLimitRule] = Field(default_factory=dict)
-    exempt_paths: list[str] = Field(
-        default_factory=lambda: ["/health/live", "/health/ready"]
-    )
-
-
-class TaskSettings(BaseModel):
-    max_jobs: int = 10
-    job_timeout_seconds: int = 300
-    keep_result_seconds: int = 3600
 
 
 class LLMModelSettings(BaseModel):
@@ -170,12 +135,8 @@ class Settings(BaseSettings):
     server: ServerSettings = ServerSettings()
     logging: LoggingSettings = LoggingSettings()
     http: HTTPSettings = HTTPSettings()
-    auth: AuthSettings = AuthSettings()
     database: DatabaseSettings = DatabaseSettings()
     redis: RedisSettings = RedisSettings()
-    cache: CacheSettings = CacheSettings()
-    rate_limit: RateLimitSettings = RateLimitSettings()
-    tasks: TaskSettings = TaskSettings()
     llm: LLMSettings = LLMSettings()
     cors_origins: list[str] = Field(default_factory=lambda: ["http://localhost:3000"])
 
@@ -212,14 +173,8 @@ class Settings(BaseSettings):
                 "redis.enabled=true 时必须配置 Redis 地址：在 .env 中填写 REDIS__URL，"
                 "如 redis://:password@host:6379/0"
             )
-        if self.app.env == "prod":
-            secret = self.auth.secret_key.get_secret_value()
-            if secret == DEFAULT_SECRET_KEY or len(secret) < 32:
-                raise ValueError(
-                    "生产环境必须通过 AUTH__SECRET_KEY 设置 ≥32 位随机密钥"
-                )
-            if "*" in self.cors_origins:
-                raise ValueError("生产环境 cors_origins 不允许使用 *")
+        if self.app.env == "prod" and "*" in self.cors_origins:
+            raise ValueError("生产环境 cors_origins 不允许使用 *")
         return self
 
 

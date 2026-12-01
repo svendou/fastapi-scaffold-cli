@@ -49,7 +49,7 @@ python scripts/check_skills.py --update  # 同步本文件后刷新哈希与快�
 
 核心规则：
 
-1. **业务层只认端口**：`application/ports/` 用 Protocol 声明仓储、工作单元、缓存、任务队列、LLM 等能力，`infra` 实现，`api/dependencies.py` 装配。
+1. **业务层只认端口**：`application/ports/` 用 Protocol 声明仓储、工作单元、LLM 等能力，`infra` 实现，`api/dependencies.py` 装配。
 2. **ORM 模型不出 infra**：仓储负责 ORM 模型 ↔ 领域实体转换，应用层拿到的永远是 `domain.entities`。
 3. **不用全局单例**：所有共享资源在 `api/lifespan.py` 中创建，挂在 `app.state`，经 `XxxDep` 注入。
 4. **每个包的 `__init__.py` 必须用 docstring 写明职责与禁止事项**，新建包时同样要写。
@@ -64,29 +64,26 @@ fastapi-app/
 │   ├── main.py                 # create_app() 装配 + main() 按配置启动 uvicorn
 │   ├── healthcheck.py          # 容器健康检查：python -m src.healthcheck [--ready]
 │   ├── config/                 # settings.py（分层配置）· logging.py（loguru + request_id）
-│   ├── domain/entities/        # user.py · item.py（dataclass 实体）
+│   ├── domain/entities/        # 领域实体（dataclass），由 add 生成
 │   ├── application/
 │   │   ├── errors.py           # AppError 体系（不含 HTTP 状态码）
-│   │   ├── ports/              # repositories.py · security.py · services.py
-│   │   ├── dto/                # common.py（Page）· auth.py · items.py
-│   │   └── use_cases/          # auth.py（AuthService）· items.py（ItemService，业务样板）
+│   │   ├── ports/              # repositories.py · services.py（LLM）
+│   │   ├── dto/                # common.py（Page）；业务 DTO 由 add 生成
+│   │   └── use_cases/          # 业务用例（XxxService），由 add 生成
 │   ├── infra/
 │   │   ├── db/                 # base.py · engine.py · unit_of_work.py · models/
-│   │   ├── repositories/       # base.py · users.py · items.py
-│   │   ├── cache/              # redis_cache.py · memory_cache.py · rate_limiter.py
-│   │   ├── security/           # password.py（bcrypt，线程池）· jwt.py（PyJWT）
-│   │   ├── tasks/              # jobs.py · queue.py · worker.py（ARQ）
+│   │   ├── repositories/       # base.py；各模块仓储由 add 生成
 │   │   └── adapters/           # llm.py（OpenAI 兼容协议）
 │   └── api/
-│       ├── lifespan.py         # 创建/释放 DB、Redis、HTTP 客户端、任务队列
-│       ├── dependencies.py     # 依赖注入组合根：XxxDep / CurrentUserDep / PageParamsDep
-│       ├── middleware.py       # RequestContext（request_id/访问日志/500 兜底）· RateLimit
+│       ├── lifespan.py         # 按 config.toml 开关创建/释放 DB、Redis、HTTP 客户端
+│       ├── dependencies.py     # 依赖注入组合根：XxxDep / PageParamsDep
+│       ├── middleware.py       # RequestContext（request_id/访问日志/500 兜底）
 │       ├── errors.py           # 异常 → HTTP 状态码 + 统一错误体
 │       ├── responses.py        # ApiResponse[T] / ErrorResponse
 │       ├── router.py           # /api/v1 路由汇总
-│       └── routers/            # health.py · auth.py · items.py
+│       └── routers/            # health.py；业务路由由 add 生成
 ├── alembic/                    # 迁移（异步引擎，地址来自配置）
-├── tests/                      # SQLite + 内存缓存，无需外部服务
+├── tests/                      # SQLite 临时库，无需外部服务
 ├── scripts/                    # check_skills.py（上游规范同步）
 ├── config.toml                 # 非敏感默认配置
 ├── .env.example                # 敏感配置模板
@@ -101,9 +98,8 @@ fastapi-app/
 ```
 RequestContextMiddleware   生成/透传 X-Request-ID，访问日志，未捕获异常 → 500 统一错误体
   → CORSMiddleware
-  → RateLimitMiddleware    IP + 路径滑动窗口；Redis 故障时放行
   → GZipMiddleware
-  → 路由（参数校验）→ XxxService（业务）→ UnitOfWork / 仓储 / 缓存 / 任务队列
+  → 路由（参数校验）→ XxxService（业务）→ UnitOfWork / 仓储
   → AppError 由 api/errors.py 映射为 HTTP 状态码
 ```
 
@@ -111,7 +107,7 @@ RequestContextMiddleware   生成/透传 X-Request-ID，访问日志，未捕获
 
 ```json
 {"code": "OK", "message": "success", "data": {...}}
-{"code": "NOT_FOUND", "message": "物品不存在", "request_id": "…", "details": null}
+{"code": "NOT_FOUND", "message": "订单不存在", "request_id": "…", "details": null}
 ```
 
 | 业务异常 | HTTP | code |
@@ -123,7 +119,6 @@ RequestContextMiddleware   生成/透传 X-Request-ID，访问日志，未捕获
 | `PermissionDeniedError` | 403 | PERMISSION_DENIED |
 | `IntegrationError` | 502 | INTEGRATION_ERROR |
 | 请求参数校验失败 | 422 | VALIDATION_ERROR |
-| 限流 | 429 | RATE_LIMITED |
 
 ---
 
@@ -225,23 +220,23 @@ RequestContextMiddleware   生成/透传 X-Request-ID，访问日志，未捕获
 |------|------|
 | `src/domain/entities/order.py` | 领域实体 |
 | `src/application/dto/orders.py` | `OrderCreate` / `OrderUpdate` / `OrderOut` |
-| `src/application/use_cases/orders.py` | `OrderService`：CRUD、读缓存、归属校验 |
+| `src/application/use_cases/orders.py` | `OrderService`：CRUD |
 | `src/infra/db/models/order.py` | ORM 模型 `OrderModel` |
 | `src/infra/repositories/orders.py` | `SqlOrderRepository`（ORM 与实体互转） |
-| `src/api/routers/orders.py` | 路由 `/api/v1/orders`（需登录，带 `summary` + `description`） |
+| `src/api/routers/orders.py` | 路由 `/api/v1/orders`（公开接口，不含登录校验，带 `summary` + `description`） |
 | `alembic/versions/日期_修订号_add_orders.py` | 建表迁移，接在当前 alembic head 之后 |
-| `tests/test_orders.py` | 样板测试（正常流程、未登录、越权、分页） |
+| `tests/test_orders.py` | 样板测试（增删改查流程、分页、参数校验） |
 
 并自动注册到 5 个已有文件：`src/api/router.py`（include 路由）、`src/application/ports/repositories.py`（仓储协议 + UnitOfWork 属性）、
 `src/infra/db/unit_of_work.py`、`src/api/dependencies.py`（`OrderServiceDep`）、`src/infra/db/models/__init__.py`。
-这些文件由模板里的 `items` 样板渲染而来。
+这些文件由命令行工具内置的 CRUD 样板（物品 `items`）渲染而来。**新项目的骨架里没有任何业务模块，也没有登录、用户、示例数据**，业务模块都靠 `add` 按需生成。
 
 ### 4.3 生成之后必须做（AI 的工作）
 
-1. 样板字段只有 `name` / `description` / `owner_id`。**按业务修改**：实体、DTO、ORM 模型、仓储里的转换函数、用例里的业务规则、测试。
+1. 样板字段只有 `name` / `description`。**按业务修改**：实体、DTO、ORM 模型、仓储里的转换函数、用例里的业务规则、测试。
 2. 把路由的 `summary` / `description` 和 DTO 字段的 `Field(description=...)` 改成真实的业务说明（每个接口必须有，`tests/test_openapi_docs.py` 会检查，见第 6 节第 13 条）。
 3. 改了模型字段后，用 `uv run alembic revision --autogenerate -m "..."` **另起一个迁移**并人工检查；**不要手改已应用的迁移**（命令生成的建表迁移只对应样板字段）。
-4. 缓存 TTL 默认用 `cache.default_ttl`；需要单独配置时在 `CacheSettings` 里加字段。
+4. 生成的接口是**公开的，没有登录校验**。登录、权限、缓存、限流、后台任务等脚手架不内置，按业务自行实现；不要为此删除 `add` 依赖的锚点注释。
 
 ### 4.4 约定与限制
 
@@ -277,7 +272,7 @@ AI 按下面的顺序做（删除不可逆，**必须先让用户确认**）：
 | `--no-format` | 不调用 ruff 整理格式 |
 
 - 注册内容被手动改过时，`remove` 找不到的部分会列为“将跳过”而不报错；执行后请检查这些文件
-- 不能删除内置的 `auth` / `users`；模块不存在时命令报错且不改动任何文件
+- 只能删除 `add` 生成的模块，`health` 等骨架自带的路由不能用它删除；模块不存在时命令报错且不改动任何文件
 
 ### 4.6 安装、更新命令行工具
 
@@ -340,7 +335,7 @@ fastapi-scaffold new ./order-service --title "订单服务" --port 18090
 | 没有权限写入（`update`） | macOS / Linux 用 `sudo fastapi-scaffold update`；Windows 先关闭其它正在运行的 fastapi-scaffold |
 | 下载失败（`update` / 安装） | GitHub 访问不稳定，加 `--mirror` 或改用加速源安装命令 |
 
-### 4.9 没有命令行工具时手动完成（`orders` 为例，照抄 `items` 样板）
+### 4.9 没有命令行工具时手动完成（`orders` 为例，参照 `add` 生成的文件）
 
 | 步骤 | 文件 | 内容 |
 |-----|------|------|
@@ -354,7 +349,7 @@ fastapi-scaffold new ./order-service --title "订单服务" --port 18090
 | 8 | `src/api/dependencies.py` | `get_order_service` + `OrderServiceDep` |
 | 9 | `src/api/routers/orders.py` + `src/api/router.py` | 路由并 include；每个接口写 `summary` + `description`（第 6 节第 13 条） |
 | 10 | 迁移 | `uv run alembic revision --autogenerate -m "add orders"`，**人工检查**后 `upgrade head` |
-| 11 | `tests/test_orders.py` | 至少覆盖：正常流程、未登录 401、越权访问 404、参数校验 422 |
+| 11 | `tests/test_orders.py` | 至少覆盖：正常流程、不存在 404、参数校验 422 |
 
 ---
 
@@ -362,22 +357,18 @@ fastapi-scaffold new ./order-service --title "订单服务" --port 18090
 
 **数据库与 Redis**：默认都不使用（`config.toml` 中 `enabled = false`），关闭时应用完全不连接它们、也不需要填写地址。项目**只负责连接和使用**：不创建、不启动数据库，应用启动时也不建表；库和表由使用者准备与管理。
 - 开启数据库：在 `config.toml` 的 `[database]` 中设置 `enabled = true`，在 `.env` 中填写 `DATABASE__URL`。PostgreSQL 用 `postgresql+asyncpg://user:password@host:5432/dbname`，MySQL 用 `mysql+aiomysql://user:password@host:3306/dbname?charset=utf8mb4`；写成不带异步驱动的地址（如 `mysql://`）时启动即报错并给出正确写法
-- 开启 Redis：在 `config.toml` 的 `[redis]` 中设置 `enabled = true`，在 `.env` 中填写 `REDIS__URL`。未开启时缓存 / 限流 / 任务队列在进程内实现（单进程有效）
+- 开启 Redis：在 `config.toml` 的 `[redis]` 中设置 `enabled = true`，在 `.env` 中填写 `REDIS__URL`。未开启时应用不创建 Redis 客户端；需要用到时注入 `RedisDep`，未开启会返回 503
 - 开关打开但没填地址，启动时直接报错，不会带着错误配置运行
 - 分工：`config.toml` 只放开关与不敏感的参数（可提交 git）；连接地址含账号密码，只放 `.env`（不提交 git）
-- 数据库未开启时，依赖数据库的接口（认证、业务模块）返回 503 `FEATURE_DISABLED`，并在消息中说明如何开启
+- 数据库未开启时，依赖数据库的接口（业务模块）返回 503 `FEATURE_DISABLED`，并在消息中说明如何开启
 - 迁移：部署时只有 `database.migrate_on_deploy = true` 才自动执行（默认 `false`，连接已有的线上库时不会改动表结构）；需要时手动执行，见第 9 节
 - AI 不要替用户启动、创建或部署数据库 / Redis，也不要往 compose 里加数据库服务；只修改连接配置
 
 **事务**：一次请求一个 `UnitOfWork`。仓储只 `flush` 不提交；用例显式 `await uow.commit()`；未提交的修改在请求结束时自动回滚。唯一约束冲突在 commit 时转为 `ConflictError`。
 
-**缓存**：只通过 `CacheStore` 端口；值必须可 JSON 序列化（Pydantic 用 `model_dump(mode="json")`）；**必须设置 TTL**（TTL 从 `settings.cache.*` 读取）；写操作**提交成功后**再删除缓存。缓存是尽力而为的，Redis 故障时自动回落数据库；未开启 Redis 时使用进程内缓存。
+**不内置的能力**：登录鉴权、缓存、限流、后台任务队列都不在骨架里，需要时按业务自行实现。轻量的后台任务优先用 FastAPI 自带的 `BackgroundTasks`（随 API 进程执行，进程退出即丢失）；要用 Redis 时注入 `RedisDep`。
 
-**后台任务**：在 `infra/tasks/jobs.py` 定义 `async def job(ctx, **kwargs)` 并加入 `JOBS`；业务层 `await tasks.enqueue("job", ...)`，放在 commit 之后，投递失败不影响主流程。开启 Redis 并部署 `worker`（`.env` 设 `COMPOSE_PROFILES=worker`）时由独立进程执行；未开启 Redis 时在 API 进程内执行。
-
-**认证**：路由参数加 `user: CurrentUserDep` 即受保护。越权访问他人资源统一返回 404（不暴露资源是否存在）。
-
-**阻塞操作**：async 函数内禁止阻塞 I/O 与 CPU 密集计算（如 bcrypt），使用 `anyio.to_thread.run_sync` 或改用 `def` 路由。
+**阻塞操作**：async 函数内禁止阻塞 I/O 与 CPU 密集计算（如密码哈希、压缩），使用 `anyio.to_thread.run_sync` 或改用 `def` 路由。
 
 **出站 HTTP**：只用注入的 `HttpClientDep`（共享连接池），外部异常转换为 `IntegrationError`。
 
@@ -426,7 +417,7 @@ reply = await llm.chat(messages, model_name="gpt")
 
 ## 6. FastAPI 规范（摘自官方 SKILL）
 
-1. **Annotated 声明一切参数与依赖**，并为依赖建立可复用别名：`CurrentUserDep = Annotated[User, Depends(get_current_user)]`。
+1. **Annotated 声明一切参数与依赖**，并为依赖建立可复用别名：`SettingsDep = Annotated[Settings, Depends(get_settings)]`。
 2. **优先使用返回类型注解**（`-> ApiResponse[ItemOut]`），仅当返回值与公开 schema 不同时才用 `response_model`。
 3. **不用 `...`** 作为必填参数或模型字段的默认值。
 4. **不用 `RootModel`**，用 `Annotated[list[int], Field(min_length=1), Body()]`。
@@ -439,8 +430,8 @@ reply = await llm.chat(messages, model_name="gpt")
 11. 可观测性优先使用 FastAPI 原生 OpenTelemetry（见 `.env.example` 中的 `OTEL_*`）。
 12. 启动可用 FastAPI CLI：`uv run fastapi dev`（入口见 `pyproject.toml` 的 `[tool.fastapi]`）。
 13. **每个接口必须写 `summary` 和 `description`**（本项目约定，`tests/test_openapi_docs.py` 强制检查，漏写测试失败）：
-    - `summary`：一句短语，列表里一眼看懂，如“分页查询我的物品”
-    - `description`：写在装饰器的 `description=` 参数里（不要依赖 docstring），说明做什么、数据范围、非显而易见的规则（权限/归属、缓存、限流、幂等）和会返回的业务错误码；**不能和 `summary` 一样**
+    - `summary`：一句短语，列表里一眼看懂，如“分页查询订单”
+    - `description`：写在装饰器的 `description=` 参数里（不要依赖 docstring），说明做什么、数据范围、非显而易见的规则（权限、幂等）和会返回的业务错误码；**不能和 `summary` 一样**
     - `tags` 声明在 `APIRouter(tags=[...])` 上
     - 含义不自明的请求/响应字段用 `Field(description="...")`，路径与查询参数用 `Path/Query(description=...)`
 
@@ -471,7 +462,7 @@ reply = await llm.chat(messages, model_name="gpt")
 
 ## 8. 测试
 
-- `uv run pytest`：使用 `tests/conftest.py` 的 `client` / `auth_headers` 夹具，SQLite 临时库 + 进程内缓存，无需 Docker
+- `uv run pytest`：使用 `tests/conftest.py` 的 `client` 夹具，SQLite 临时库，无需 Docker
 - 每个业务模块一个 `tests/test_<模块>.py`；断言状态码和 `code` 字段
 - CI（`.github/workflows/ci.yml`）执行 lint、测试、迁移校验，均不依赖 Docker
 
@@ -506,7 +497,6 @@ reply = await llm.chat(messages, model_name="gpt")
 - 镜像两阶段构建：`astral/uv` 安装依赖 → `python:3.11-slim-trixie` 运行，非 root、只读根文件系统
 - uvicorn 参数（workers、`limit_max_requests` 回收内存、优雅关闭等）全部来自 `settings.server`，本地 `python -m src.main` 与容器完全一致
 - 防内存膨胀：`limit_max_requests` 定期重启 worker、`MALLOC_ARENA_MAX=2`、compose `mem_limit`
-- 后台任务 `worker` 容器默认不部署；开启 Redis 后在 `.env` 设置 `COMPOSE_PROFILES=worker`，`deploy.sh` 会一并部署
 - 服务端口默认 `18089`
 
 ---
@@ -521,6 +511,5 @@ fastapi-scaffold add orders --label 订单          # 新增业务模块（见�
 fastapi-scaffold remove orders --dry-run         # 预览删除模块（见 4.5）
 uv run python -m src.main                # 启动（配置见 config.toml [server]）
 uv run fastapi dev                       # 或使用 FastAPI CLI 热重载
-uv run arq src.infra.tasks.worker.WorkerSettings   # 本地启动任务 worker（需要先开启 Redis）
 uv run ruff check . && uv run ruff format --check . && uv run pytest   # 提交前检查
 ```

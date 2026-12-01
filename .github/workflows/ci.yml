@@ -13,7 +13,6 @@ concurrency:
 env:
   APP__ENV: test
   REDIS__ENABLED: "false"
-  AUTH__SECRET_KEY: ci-only-secret-key-not-for-production-use
 
 jobs:
   lint:

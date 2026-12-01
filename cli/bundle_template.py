@@ -15,7 +15,7 @@ def main() -> int:
     repo_root = CLI_ROOT.parent
     shutil.rmtree(out, ignore_errors=True)
     count = 0
-    for path in iter_template_files(repo_root):
+    for path in iter_template_files(repo_root, bundle=True):
         dest = out / path.relative_to(repo_root)
         dest.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(path, dest)

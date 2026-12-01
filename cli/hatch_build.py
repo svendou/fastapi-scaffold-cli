@@ -21,7 +21,7 @@ class TemplateBuildHook(BuildHookInterface):
         from fastapi_scaffold_cli.template_files import iter_template_files
 
         repo_root = cli_root.parent
-        for path in iter_template_files(repo_root):
+        for path in iter_template_files(repo_root, bundle=True):
             rel = path.relative_to(repo_root).as_posix()
             build_data["force_include"][str(path)] = (
                 f"fastapi_scaffold_cli/template/{rel}"

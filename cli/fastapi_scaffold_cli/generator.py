@@ -1,7 +1,6 @@
 """项目生成逻辑。"""
 
 import re
-import secrets
 import shutil
 import subprocess
 import sys
@@ -75,18 +74,12 @@ def _copy_template(template: Path, opts: ProjectOptions) -> int:
 
 
 def _write_env(opts: ProjectOptions) -> None:
+    """由 .env.example 生成 .env。数据库 / Redis 默认关闭，连接地址和各类密钥由使用者按需填写。"""
     example = opts.target / ".env.example"
     if not example.is_file():
         return
-    # 只生成应用自己的密钥；数据库 / Redis 默认关闭，连接地址由使用者按需填写
-    values = {"AUTH__SECRET_KEY": secrets.token_urlsafe(48)}
-    lines = []
-    for line in example.read_text(encoding="utf-8").splitlines():
-        key = line.split("=", 1)[0].strip()
-        lines.append(f"{key}={values[key]}" if key in values and "=" in line else line)
-    (opts.target / ".env").write_text(
-        "\n".join(lines) + "\n", encoding="utf-8", newline=""
-    )
+    text = example.read_bytes().decode("utf-8").replace("\r\n", "\n")
+    (opts.target / ".env").write_text(text, encoding="utf-8", newline="")
 
 
 def _write_readme(opts: ProjectOptions) -> None:
@@ -104,6 +97,16 @@ uv run python -m src.main
 
 - 接口文档：http://localhost:{opts.port}/docs
 - 健康检查：http://localhost:{opts.port}/health/ready
+
+## 新增业务模块
+
+项目骨架里没有任何业务模块（没有登录、用户、示例数据）。需要时在项目根目录用命令生成：
+
+```bash
+fastapi-scaffold add orders --label 订单
+```
+
+会生成路由、用例、仓储、模型、迁移和测试，并自动注册。详见 AGENTS.md 第 4 节。
 
 ## 数据库 / Redis（默认不使用，按需开启）
 
@@ -155,7 +158,7 @@ def generate(opts: ProjectOptions) -> list[str]:
     _write_env(opts)
     _write_readme(opts)
 
-    notes = [f"已生成 {count + 2} 个文件，.env 已写入随机密钥"]
+    notes = [f"已生成 {count + 2} 个文件（含 .env，按需填写）"]
     uv = shutil.which("uv")
     if opts.lock:
         if uv and run_command([uv, "lock"], opts.target):

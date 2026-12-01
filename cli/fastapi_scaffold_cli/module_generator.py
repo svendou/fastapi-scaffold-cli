@@ -1,7 +1,10 @@
-"""add：基于模板中的 items 样板生成业务模块，并注册到现有文件。
+"""add：基于内置的 CRUD 样板（scaffold_samples/crud，物品 items）生成业务模块，并注册到现有文件。
+
+新项目的骨架里没有任何业务模块（没有登录、用户、示例数据），业务模块都由本命令按需生成；
+生成的是不带登录的公开 CRUD 接口，登录与权限由使用者按业务自行加入。
 
 设计要点
-    1. 模块文件由模板里的 items 样板做名称替换生成，样板改了生成结果自动同步，不维护第二份模板
+    1. 模块文件由样板做名称替换生成，样板改了生成结果自动同步，不维护第二份模板
     2. 注册点使用 `# [scaffold:xxx]` 锚点注释定位；import 按字母序插入，不依赖行号
     3. 先在内存里算出全部新文件与修改，校验全部通过后才一次性写盘，失败不留半成品
     4. 迁移文件按当前 alembic head 生成，与 ORM 模型一致性由 `alembic check` 保证
@@ -21,7 +24,9 @@ from fastapi_scaffold_cli.generator import (
 )
 
 MODULE_PATTERN = re.compile(r"^[a-z][a-z0-9]*(_[a-z0-9]+)*$")
-RESERVED_NAMES = frozenset({"auth", "user", "users", "health", "common"})
+RESERVED_NAMES = frozenset(
+    {"health", "common"}
+)  # 与骨架里已有的 health 路由、common DTO 冲突
 
 ANCHOR_PROTOCOLS = "[scaffold:repository-protocols]"
 ANCHOR_UOW_ATTRS = "[scaffold:uow-attributes]"
@@ -33,7 +38,10 @@ ANCHOR_ROUTERS = "[scaffold:routers]"
 TEMPLATE_PACKAGE = "src"
 SUPPORTED_PACKAGES = ("src", "app")
 
-# 样板文件（模板内路径）→ 新模块文件（{pkg} 项目包名，{s} 单数，{p} 复数）
+# 样板目录（相对内置模板根目录）；其中 protocol.py 是仓储协议样板
+SAMPLES_ROOT = "scaffold_samples/crud"
+
+# 样板文件（样板目录内路径）→ 新模块文件（{pkg} 项目包名，{s} 单数，{p} 复数）
 _SAMPLES = (
     ("src/domain/entities/item.py", "{pkg}/domain/entities/{s}.py"),
     ("src/application/dto/items.py", "{pkg}/application/dto/{p}.py"),
@@ -51,7 +59,7 @@ _REQUIRED_PROJECT_FILES = (
     "{pkg}/infra/db/unit_of_work.py",
     "{pkg}/infra/db/models/__init__.py",
 )
-_SAMPLE_PROTOCOL = re.compile(r"class ItemRepository\(Protocol\):\n.*?(?=\n\n\n)", re.S)
+_SAMPLE_PROTOCOL_HEADER = "class ItemRepository(Protocol):"
 _TOKEN = re.compile(r"items|Items|item|Item")
 _LABEL_PLACEHOLDER = "#LABEL#"
 
@@ -163,8 +171,8 @@ def _label_replacements(label: str) -> tuple[tuple[str, str], ...]:
         ("示例业务接口：物品 CRUD。新增业务模块时复制本文件。", f"{label}接口：CRUD。"),
         ("示例业务 DTO：物品。", f"{label} DTO。"),
         (
-            "示例业务用例：物品 CRUD + 读缓存 + 归属校验。新业务模块参照此文件编写。",
-            f"{label}用例：CRUD + 读缓存 + 归属校验。",
+            "示例业务用例：物品 CRUD。新业务模块参照此文件编写。",
+            f"{label}用例：CRUD。",
         ),
         ("示例业务仓储：物品。", f"{label}仓储。"),
         ("示例：物品", label),
@@ -265,8 +273,25 @@ def insert_import(text: str, statement: str) -> str:
     elif imports:
         lines[imports[-1].end + 1 : imports[-1].end + 1] = ["", statement]
     else:
-        raise GenerateError("找不到 import 区，无法自动注册")
+        # 文件里还没有任何 import（如只有文档字符串的 models/__init__.py）：放在文档字符串之后
+        end = _docstring_end(lines)
+        if end is None:
+            lines[0:0] = [statement, ""]
+        else:
+            lines[end + 1 : end + 1] = ["", statement]
     return "\n".join(lines)
+
+
+def _docstring_end(lines: list[str]) -> int | None:
+    """模块文档字符串结束行的下标；没有文档字符串返回 None。"""
+    if not lines or not lines[0].startswith('"""'):
+        return None
+    if lines[0].count('"""') >= 2:
+        return 0
+    for i in range(1, len(lines)):
+        if '"""' in lines[i]:
+            return i
+    return None
 
 
 def add_name_to_import(text: str, module: str, name: str) -> str:
@@ -287,7 +312,8 @@ def add_name_to_import(text: str, module: str, name: str) -> str:
                 else [f"from {module} import (", *[f"    {n}," for n in names], ")"]
             )
             return "\n".join(lines)
-    raise GenerateError(f"找不到 `from {module} import ...`，无法自动注册路由")
+    # 还没有任何业务路由（新项目的 router.py 里没有 `from ...routers import`）：新增一条
+    return insert_import(text, f"from {module} import {name}")
 
 
 def insert_before_anchor(
@@ -307,7 +333,8 @@ def insert_before_anchor(
 # ------------------------------------------------------------------ 迁移 ---
 
 
-def find_alembic_head(versions_dir: Path) -> str:
+def find_alembic_head(versions_dir: Path) -> str | None:
+    """当前迁移 head；还没有任何迁移（新项目）时返回 None。"""
     revisions: set[str] = set()
     parents: set[str] = set()
     for file in versions_dir.glob("*.py"):
@@ -324,6 +351,8 @@ def find_alembic_head(versions_dir: Path) -> str:
             revisions.add(rev.group(1))
         if down and down.group(1):
             parents.add(down.group(1))
+    if not revisions:
+        return None
     heads = revisions - parents
     if len(heads) != 1:
         raise GenerateError(
@@ -332,12 +361,15 @@ def find_alembic_head(versions_dir: Path) -> str:
     return next(iter(heads))
 
 
-def render_migration(names: ModuleNames, revision: str, down_revision: str) -> str:
+def render_migration(
+    names: ModuleNames, revision: str, down_revision: str | None
+) -> str:
     t = names.plural
+    down = f'"{down_revision}"' if down_revision else "None"
     return f'''"""add {t}
 
 Revision ID: {revision}
-Revises: {down_revision}
+Revises: {down_revision or ""}
 Create Date: {date.today().isoformat()}
 """
 
@@ -347,7 +379,7 @@ import sqlalchemy as sa
 from alembic import op
 
 revision: str = "{revision}"
-down_revision: str | None = "{down_revision}"
+down_revision: str | None = {down}
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
@@ -356,7 +388,6 @@ def upgrade() -> None:
     op.create_table(
         "{t}",
         sa.Column("id", sa.String(36), nullable=False),
-        sa.Column("owner_id", sa.String(36), nullable=False),
         sa.Column("name", sa.String(100), nullable=False),
         sa.Column("description", sa.String(500), nullable=True),
         sa.Column(
@@ -371,19 +402,11 @@ def upgrade() -> None:
             server_default=sa.func.now(),
             nullable=False,
         ),
-        sa.ForeignKeyConstraint(
-            ["owner_id"],
-            ["users.id"],
-            name=op.f("fk_{t}_owner_id_users"),
-            ondelete="CASCADE",
-        ),
         sa.PrimaryKeyConstraint("id", name=op.f("pk_{t}")),
     )
-    op.create_index(op.f("ix_{t}_owner_id"), "{t}", ["owner_id"], unique=False)
 
 
 def downgrade() -> None:
-    op.drop_index(op.f("ix_{t}_owner_id"), table_name="{t}")
     op.drop_table("{t}")
 '''
 
@@ -453,7 +476,7 @@ def add_module(
     # 1) 新文件：从样板渲染
     created: dict[str, str] = {}
     for sample_rel, target_pattern in _SAMPLES:
-        sample = template / sample_rel
+        sample = template / SAMPLES_ROOT / sample_rel
         if not sample.is_file():
             raise GenerateError(
                 f"内置模板缺少样板文件 {sample_rel}，请升级 fastapi-scaffold"
@@ -474,15 +497,16 @@ def add_module(
         raise GenerateError(f"模块 {p} 已存在，文件冲突：{', '.join(conflicts)}")
 
     # 3) 修改已有文件：仓储协议、UoW、依赖、路由、模型注册表
-    sample_repo = (
-        template / f"{TEMPLATE_PACKAGE}/application/ports/repositories.py"
-    ).read_text(encoding="utf-8")
-    protocol_match = _SAMPLE_PROTOCOL.search(sample_repo)
-    if protocol_match is None:
-        raise GenerateError(
-            "内置模板的 ItemRepository 协议格式已变化，请升级 fastapi-scaffold"
-        )
-    protocol_lines = render_sample(protocol_match.group(0), names).split("\n")
+    protocol_file = template / SAMPLES_ROOT / "protocol.py"
+    protocol_source = (
+        protocol_file.read_text(encoding="utf-8") if protocol_file.is_file() else ""
+    )
+    header_at = protocol_source.find(_SAMPLE_PROTOCOL_HEADER)
+    if header_at < 0:
+        raise GenerateError("内置样板缺少 ItemRepository 协议，请升级 fastapi-scaffold")
+    protocol_lines = render_sample(
+        protocol_source[header_at:].rstrip("\n"), names
+    ).split("\n")
 
     edits: dict[str, _TextFile] = {
         rel: _read(project / rel)
@@ -535,11 +559,8 @@ def add_module(
 
     rel = f"{pkg}/api/dependencies.py"
     service_lines = [
-        f"async def get_{s}_service(",
-        "    uow: UoWDep, cache: CacheDep, settings: SettingsDep",
-        f") -> {pascal}Service:",
-        "    # 缓存 TTL 默认取 cache.default_ttl；需要单独配置时在 CacheSettings 中新增字段",
-        f"    return {pascal}Service(uow, cache, settings.cache.default_ttl)",
+        f"async def get_{s}_service(uow: UoWDep) -> {pascal}Service:",
+        f"    return {pascal}Service(uow)",
         "",
         "",
         f"{pascal}ServiceDep = Annotated[{pascal}Service, Depends(get_{s}_service)]",

@@ -10,7 +10,7 @@ async def test_live(client: AsyncClient) -> None:
 async def test_ready_checks_dependencies(client: AsyncClient) -> None:
     r = await client.get("/health/ready")
     assert r.status_code == 200
-    assert r.json()["checks"] == {"database": True, "cache": True}
+    assert r.json()["checks"] == {"database": True}
 
 
 async def test_request_id_is_echoed_and_generated(client: AsyncClient) -> None:

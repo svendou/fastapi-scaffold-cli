@@ -1,35 +1,15 @@
-"""仓储与工作单元端口：业务层只依赖这些协议，具体实现在 src/infra。"""
+"""仓储与工作单元端口：业务层只依赖这些协议，具体实现在 src/infra。
+
+新增业务模块用 `fastapi-scaffold add`，会在下面两个锚点处自动注册；也可以手动添加（见 AGENTS.md）。
+"""
 
 from typing import Protocol
-
-from src.domain.entities.item import Item
-from src.domain.entities.user import User
-
-
-class UserRepository(Protocol):
-    async def get(self, user_id: str) -> User | None: ...
-    async def get_by_email(self, email: str) -> User | None: ...
-    async def get_by_username(self, username: str) -> User | None: ...
-    async def add(self, user: User) -> User: ...
-
-
-class ItemRepository(Protocol):
-    async def get(self, item_id: str) -> Item | None: ...
-    async def list_by_owner(
-        self, owner_id: str, *, offset: int, limit: int
-    ) -> list[Item]: ...
-    async def count_by_owner(self, owner_id: str) -> int: ...
-    async def add(self, item: Item) -> Item: ...
-    async def update(self, item: Item) -> Item: ...
-    async def delete(self, item_id: str) -> None: ...
 
 
 # [scaffold:repository-protocols] fastapi-scaffold add 在此行之前插入新仓储协议，勿删除
 class UnitOfWork(Protocol):
     """一次请求一个事务边界。写操作必须显式 commit，未提交的修改在请求结束时回滚。"""
 
-    users: UserRepository
-    items: ItemRepository
     # [scaffold:uow-attributes] fastapi-scaffold add 在此行之前插入新仓储属性，勿删除
 
     async def commit(self) -> None: ...

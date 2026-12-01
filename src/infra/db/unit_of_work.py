@@ -4,15 +4,11 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.application.errors import ConflictError
-from src.infra.repositories.items import SqlItemRepository
-from src.infra.repositories.users import SqlUserRepository
 
 
 class SqlAlchemyUnitOfWork:
     def __init__(self, session: AsyncSession) -> None:
         self.session = session
-        self.users = SqlUserRepository(session)
-        self.items = SqlItemRepository(session)
         # [scaffold:repositories] fastapi-scaffold add 在此行之前注册新仓储（同步 UnitOfWork 协议），勿删除
 
     async def commit(self) -> None:

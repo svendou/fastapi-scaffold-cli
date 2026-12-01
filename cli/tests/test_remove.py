@@ -97,20 +97,11 @@ def test_compound_name(project: Path) -> None:
     assert _snapshot(project) == before
 
 
-def test_can_remove_sample_items_module(project: Path) -> None:
-    plan = plan_removal(project, "items")
-    assert "src/api/routers/items.py" in plan.delete
-    apply_removal(plan, fmt=False)
-    router = (project / "src/api/router.py").read_text(encoding="utf-8")
-    assert "from src.api.routers import auth\n" in router
-    assert "items.router" not in router
-
-
 def test_missing_module_and_reserved_names(project: Path) -> None:
     with pytest.raises(GenerateError, match="没有找到模块"):
         plan_removal(project, "orders")
-    with pytest.raises(GenerateError):
-        plan_removal(project, "users")
+    with pytest.raises(GenerateError, match="内置模块冲突"):
+        plan_removal(project, "health")
 
 
 def test_manual_edits_are_skipped_not_fatal(project: Path) -> None:

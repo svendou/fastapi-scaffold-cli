@@ -95,7 +95,7 @@ jobs:
           python - <<'EOF'
           import glob, sys, zipfile
           names = zipfile.ZipFile(glob.glob("out/*.whl")[0]).namelist()
-          need = ("template/src/main.py",)
+          need = ("template/src/main.py", "template/scaffold_samples/crud/protocol.py")
           missing = [n for n in need if not any(x.endswith(n) for x in names)]
           sys.exit(f"wheel 缺少文件: {missing}" if missing else 0)
           EOF
@@ -104,9 +104,36 @@ jobs:
           name: cli-wheel
           path: out/*
 
+  e2e:
+    name: 生成项目端到端检查（lint / 测试 / 迁移）
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          python-version: "3.12"
+          enable-cache: true
+      - name: 生成项目并新增模块
+        run: |
+          uv run --project cli fastapi-scaffold new "$RUNNER_TEMP/e2e-api" --no-git
+          cd "$RUNNER_TEMP/e2e-api"
+          uv sync
+          uv run --project "$GITHUB_WORKSPACE/cli" fastapi-scaffold add orders --label 订单
+          uv run --project "$GITHUB_WORKSPACE/cli" fastapi-scaffold add line_items --singular line_item
+      - name: lint / 测试 / 迁移
+        run: |
+          cd "$RUNNER_TEMP/e2e-api"
+          uv run ruff check .
+          uv run ruff format --check .
+          uv run pytest
+          db="sqlite+aiosqlite:///./e2e.db"
+          uv run alembic -x url="$db" upgrade head
+          uv run alembic -x url="$db" check
+          uv run alembic -x url="$db" downgrade base
+
   release:
     if: startsWith(github.ref, 'refs/tags/cli-v')
-    needs: [build, wheel]
+    needs: [build, wheel, e2e]
     runs-on: ubuntu-latest
     permissions:
       contents: write

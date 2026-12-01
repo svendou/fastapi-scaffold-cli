@@ -18,7 +18,7 @@ from fastapi.middleware.gzip import GZipMiddleware
 
 from src.api.errors import register_exception_handlers
 from src.api.lifespan import lifespan
-from src.api.middleware import RateLimitMiddleware, RequestContextMiddleware
+from src.api.middleware import RequestContextMiddleware
 from src.api.router import api_router
 from src.api.routers.health import router as health_router
 from src.config.logging import setup_logging
@@ -43,9 +43,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     )
     app.state.settings = settings
 
-    # 中间件：后添加的在外层。执行顺序：RequestContext → CORS → RateLimit → GZip → 路由
+    # 中间件：后添加的在外层。执行顺序：RequestContext → CORS → GZip → 路由
     app.add_middleware(GZipMiddleware, minimum_size=1024)
-    app.add_middleware(RateLimitMiddleware, settings=settings.rate_limit)
     app.add_middleware(
         CORSMiddleware,
         allow_origins=settings.cors_origins,

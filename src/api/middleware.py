@@ -11,8 +11,6 @@ from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from src.api.errors import error_payload
 from src.config.logging import request_id_ctx
-from src.config.settings import RateLimitSettings
-from src.infra.cache.rate_limiter import RateLimiter
 
 _REQUEST_ID_PATTERN = re.compile(r"^[A-Za-z0-9._-]{1,64}$")
 
@@ -88,64 +86,3 @@ class RequestContextMiddleware:
                 status_code,
                 (time.perf_counter() - started_at) * 1000,
             )
-
-
-class RateLimitMiddleware:
-    """按 客户端IP + 路径 滑动窗口限流。限流器故障时放行（fail-open），不影响主业务。
-
-    客户端 IP 取自 scope["client"]，由 uvicorn 的 proxy_headers + forwarded_allow_ips
-    负责从可信代理解析，这里不直接信任 X-Forwarded-For（可被伪造）。
-    """
-
-    def __init__(self, app: ASGIApp, settings: RateLimitSettings) -> None:
-        self.app = app
-        self.settings = settings
-
-    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
-        if (
-            scope["type"] != "http"
-            or not self.settings.enabled
-            or scope["method"] == "OPTIONS"
-            or scope["path"] in self.settings.exempt_paths
-        ):
-            await self.app(scope, receive, send)
-            return
-
-        limiter: RateLimiter | None = getattr(scope["app"].state, "rate_limiter", None)
-        if limiter is None:
-            await self.app(scope, receive, send)
-            return
-
-        path = scope["path"]
-        rule = self.settings.rules.get(path, self.settings.default)
-        client = scope.get("client")
-        client_ip = client[0] if client else "unknown"
-
-        try:
-            allowed, remaining = await limiter.hit(
-                f"{client_ip}:{path}", rule.limit, rule.window_seconds
-            )
-        except Exception:
-            logger.warning("限流器不可用，本次请求放行")
-            await self.app(scope, receive, send)
-            return
-
-        if not allowed:
-            await _send_json(
-                send,
-                429,
-                error_payload(
-                    "RATE_LIMITED", f"请求过于频繁，请 {rule.window_seconds} 秒后重试"
-                ),
-                [(b"retry-after", str(rule.window_seconds).encode())],
-            )
-            return
-
-        async def send_wrapper(message: Message) -> None:
-            if message["type"] == "http.response.start":
-                headers = MutableHeaders(scope=message)
-                headers["X-RateLimit-Limit"] = str(rule.limit)
-                headers["X-RateLimit-Remaining"] = str(remaining)
-            await send(message)
-
-        await self.app(scope, receive, send_wrapper)

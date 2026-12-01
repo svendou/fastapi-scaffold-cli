@@ -1,4 +1,4 @@
-"""日志：loguru 统一接管标准库 logging（uvicorn / sqlalchemy / arq），自动附带 request_id。"""
+"""日志：loguru 统一接管标准库 logging（uvicorn / sqlalchemy），自动附带 request_id。"""
 
 import logging
 import sys
@@ -22,7 +22,6 @@ _INTERCEPTED_LOGGERS = (
     "fastapi",
     "sqlalchemy.engine",
     "alembic",
-    "arq",
 )
 
 

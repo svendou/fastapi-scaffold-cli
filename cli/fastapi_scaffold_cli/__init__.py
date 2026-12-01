@@ -11,4 +11,4 @@
     template/            构建时由 hatch_build.py / PyInstaller 注入的模板，源码仓库中不存在
 """
 
-__version__ = "0.2.5"
+__version__ = "0.2.6"

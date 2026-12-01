@@ -27,6 +27,18 @@ def test_generate_project(tmp_path: Path) -> None:
     # 脚手架自身的文件不进入新项目
     assert not (target / "cli").exists()
     assert not (target / ".github" / "workflows" / "release-cli.yml").exists()
+    # add 用的样板随 CLI 打包，但不进入新项目；骨架里也没有 auth / items / users 业务模块
+    assert not (target / "scaffold_samples").exists()
+    for rel in (
+        "src/api/routers/auth.py",
+        "src/api/routers/items.py",
+        "src/domain/entities/user.py",
+        "src/infra/security",
+        "tests/test_auth.py",
+        "tests/test_items.py",
+    ):
+        assert not (target / rel).exists(), rel
+    assert (target / "alembic" / "versions").is_dir()
 
     pyproject = (target / "pyproject.toml").read_text(encoding="utf-8")
     assert 'name = "order-service"' in pyproject
@@ -34,8 +46,8 @@ def test_generate_project(tmp_path: Path) -> None:
     assert "Order Service" in (target / "README.md").read_text(encoding="utf-8")
 
     env = (target / ".env").read_text(encoding="utf-8")
-    assert "CHANGE_ME" not in env
-    assert "AUTH__SECRET_KEY=" in env
+    assert "APP__ENV=dev" in env
+    assert "AUTH__" not in env  # 骨架不含登录，也就没有登录密钥
     # 模板中的 LF 换行被保留
     assert b"\r\n" not in (target / "deploy.sh").read_bytes()
 

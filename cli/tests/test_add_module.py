@@ -65,7 +65,7 @@ def test_build_names_validation() -> None:
     with pytest.raises(GenerateError, match="--singular"):
         build_names("status", None, None)
     assert build_names("status", "status_item", None).pascal == "StatusItem"
-    for bad in ("Orders", "1orders", "order-items", "users", "auth"):
+    for bad in ("Orders", "1orders", "order-items", "health", "common"):
         with pytest.raises(GenerateError):
             build_names(bad, "x", None)
 
@@ -103,13 +103,9 @@ def test_add_module_creates_and_registers(project: Path) -> None:
     assert 'data["items"]' in _text(project, "tests/test_orders.py")
 
     ports = _text(project, "src/application/ports/repositories.py")
+    assert "from src.domain.entities.order import Order" in ports
     assert "class OrderRepository(Protocol):" in ports
     assert "    orders: OrderRepository" in ports
-    assert (
-        ports.index("entities.item import")
-        < ports.index("entities.order import")
-        < ports.index("entities.user import")
-    )
 
     assert "self.orders = SqlOrderRepository(session)" in _text(
         project, "src/infra/db/unit_of_work.py"
@@ -118,25 +114,24 @@ def test_add_module_creates_and_registers(project: Path) -> None:
     assert (
         "OrderServiceDep = Annotated[OrderService, Depends(get_order_service)]" in deps
     )
-    assert deps.index("use_cases.items import") < deps.index("use_cases.orders import")
+    assert "from src.application.use_cases.orders import OrderService" in deps
+    assert "get_current_user" not in deps  # 骨架没有登录，生成的模块也不依赖登录
 
     router = _text(project, "src/api/router.py")
-    assert "from src.api.routers import auth, items, orders" in router
+    assert "from src.api.routers import orders\n" in router
     assert "api_router.include_router(orders.router)" in router
     assert router.index("orders.router") < router.index(ANCHOR_ROUTERS)
 
     models = _text(project, "src/infra/db/models/__init__.py")
-    assert (
-        models.index("models.item import")
-        < models.index("models.order import")
-        < models.index("models.user import")
-    )
+    assert "from src.infra.db.models.order import OrderModel  # noqa: F401" in models
 
     migration = _text(
         project, next(c for c in result.created if c.endswith("_add_orders.py"))
     )
-    assert 'down_revision: str | None = "0001"' in migration
-    assert 'op.f("fk_orders_owner_id_users")' in migration
+    # 新项目没有任何迁移：第一个模块的迁移是迁移链的起点，也没有 users 表可依赖
+    assert "down_revision: str | None = None" in migration
+    assert "owner_id" not in migration
+    assert "users" not in migration
 
 
 def test_second_module_chains_migrations_and_sorts_router_imports(
@@ -145,7 +140,7 @@ def test_second_module_chains_migrations_and_sorts_router_imports(
     first = add_module(project, build_names("orders", None, None), fmt=False)
     second = add_module(project, build_names("customers", None, None), fmt=False)
 
-    assert "from src.api.routers import auth, customers, items, orders" in _text(
+    assert "from src.api.routers import customers, orders" in _text(
         project, "src/api/router.py"
     )
 
@@ -183,11 +178,20 @@ def test_existing_module_is_rejected_without_changes(project: Path) -> None:
     assert _snapshot(project) == before
 
 
-def test_sample_module_name_conflicts(project: Path) -> None:
-    before = _snapshot(project)
-    with pytest.raises(GenerateError, match="已存在"):
-        add_module(project, build_names("items", None, None), fmt=False)
-    assert _snapshot(project) == before
+def test_new_project_has_no_business_modules(project: Path) -> None:
+    """骨架里没有 auth / items / users；items 只是内置样板，可以作为普通模块名使用。"""
+    for rel in (
+        "src/api/routers/auth.py",
+        "src/api/routers/items.py",
+        "src/domain/entities/user.py",
+        "src/infra/security",
+        "scaffold_samples",
+    ):
+        assert not (project / rel).exists(), rel
+    assert not list((project / "alembic" / "versions").glob("*.py"))
+    for name in ("items", "users"):
+        add_module(project, build_names(name, None, None), fmt=False)
+        assert (project / f"src/api/routers/{name}.py").is_file()
 
 
 def test_missing_anchor_writes_nothing(project: Path) -> None:

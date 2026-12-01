@@ -14,7 +14,6 @@
 #      迁移在切换流量之前、用新镜像以一次性容器执行，失败则旧版本继续服务
 #   3. 每次成功部署把镜像额外打上 :previous 与 :<git sha> 标签，回滚只需重新打标签
 #   4. 迁移必须向后兼容（先加后删），否则镜像回滚后旧代码可能不可用；迁移前请自行备份数据库
-#   5. 后台任务 worker 默认不部署；需要时在 .env 设置 COMPOSE_PROFILES=worker（并开启 Redis）
 # =============================================================================
 
 if [ -z "${BASH_VERSION:-}" ]; then exec bash "$0" "$@"; fi
@@ -41,19 +40,6 @@ trap 'warn "第 ${LINENO} 行命令失败：${BASH_COMMAND}"' ERR
 
 compose() { docker compose -f "$COMPOSE_FILE" "$@"; }
 
-# 要部署的应用服务：api 总是部署；COMPOSE_PROFILES（环境变量或 .env）包含 worker 时加上 worker
-app_services() {
-    local profiles="${COMPOSE_PROFILES:-}"
-    if [[ -z "$profiles" && -f .env ]]; then
-        profiles=$(sed -n 's/^COMPOSE_PROFILES=//p' .env | tail -1 | tr -d "\"' ")
-    fi
-    if [[ ",$profiles," == *",worker,"* ]]; then
-        echo "api worker"
-    else
-        echo "api"
-    fi
-}
-
 # ---------------------------------------------------------------- 前置检查 ---
 preflight() {
     command -v docker >/dev/null 2>&1 || die "未安装 docker"
@@ -61,8 +47,6 @@ preflight() {
     docker info >/dev/null 2>&1 || die "Docker 守护进程未运行或当前用户无权限"
     [[ -f "$COMPOSE_FILE" ]] || die "找不到 $COMPOSE_FILE"
     [[ -f .env ]] || die "缺少 .env：cp .env.example .env 并填写（fastapi-scaffold new 会自动生成）"
-    grep -Eq '^AUTH__SECRET_KEY=CHANGE_ME' .env \
-        && die ".env 中 AUTH__SECRET_KEY 仍是占位值，请替换为随机密钥"
     compose config --quiet || die "compose 配置校验失败"
     [[ "$WAIT_TIMEOUT" =~ ^[1-9][0-9]*$ ]] || die "WAIT_TIMEOUT 必须是正整数"
 
@@ -96,11 +80,9 @@ run_migrations() {
 switch_to() {
     # 把指定镜像设为 :latest 并滚动替换应用容器，等待健康检查通过
     local image="$1"
-    local -a services
-    read -r -a services <<< "$(app_services)"
     docker tag "$image" "$IMAGE_NAME:latest"
     compose up -d --no-build --pull never --remove-orphans \
-        --wait --wait-timeout "$WAIT_TIMEOUT" "${services[@]}"
+        --wait --wait-timeout "$WAIT_TIMEOUT" api
 }
 
 deploy() {
@@ -112,7 +94,6 @@ deploy() {
     local started=$SECONDS rev candidate
     rev=$(git_rev)
     candidate="$IMAGE_NAME:$rev"
-    log "部署服务：$(app_services)"
 
     step "1/4 构建镜像 $candidate"
     IMAGE_TAG="$rev" compose build "${build_args[@]}" api
@@ -130,8 +111,7 @@ deploy() {
     fi
     if ! switch_to "$candidate"; then
         warn "新版本未通过健康检查，最近日志："
-        # shellcheck disable=SC2046  # 服务名不含空格，按空格拆分
-        compose logs --tail 80 $(app_services) || true
+        compose logs --tail 80 api || true
         if image_exists "$IMAGE_NAME:previous"; then
             warn "自动回滚到 $IMAGE_NAME:previous"
             switch_to "$IMAGE_NAME:previous" || die "回滚失败，请人工介入（./deploy.sh logs）"
@@ -174,7 +154,7 @@ usage() {
     sed -n '2,16p' "$0" | sed 's/^# \{0,1\}//'
     cat <<EOF
 
-可调环境变量：COMPOSE_FILE IMAGE_NAME WAIT_TIMEOUT MIN_FREE_GB COMPOSE_PROFILES
+可调环境变量：COMPOSE_FILE IMAGE_NAME WAIT_TIMEOUT MIN_FREE_GB
 EOF
 }
 

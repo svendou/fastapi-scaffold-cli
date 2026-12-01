@@ -64,7 +64,18 @@ def remove_import_name(text: str, module: str, name: str) -> tuple[str, bool]:
                 if len(single) <= 88
                 else [f"from {module} import (", *[f"    {n}," for n in remaining], ")"]
             )
-        lines[imp.start : imp.end + 1] = replacement
+        start = imp.start
+        # 这条 import 独占一段（上下都是空行）时，一并删掉多出来的一个空行，
+        # 与 add 在没有同类 import 的文件里“空一行再插入”的做法对称
+        if (
+            not replacement
+            and start > 0
+            and not lines[start - 1].strip()
+            and imp.end + 1 < len(lines)
+            and not lines[imp.end + 1].strip()
+        ):
+            start -= 1
+        lines[start : imp.end + 1] = replacement
         return "\n".join(lines), True
     return text, False
 

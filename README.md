@@ -4,7 +4,7 @@
 支持 Linux / macOS / Windows，单个可执行文件，**模板已内置，生成项目不需要联网**。
 
 生成的项目包含：分层架构（domain / application / infra / api）、SQLAlchemy 2.0 async + Alembic（支持 PostgreSQL / MySQL）、
-Redis 缓存与限流、ARQ 后台任务、JWT 认证、统一响应与异常、结构化日志、Docker 两阶段构建、
+可选的 Redis 连接、统一响应与异常、结构化日志、Docker 两阶段构建、
 带自动回滚的 `deploy.sh`、无 Docker 的 GitHub Actions CI，以及给 AI 编码助手读的 `AGENTS.md`。
 
 **数据库和 Redis 默认都不使用**，生成后不配置任何外部服务就能直接运行。需要时在配置里打开开关、填写连接地址即可；
@@ -179,7 +179,8 @@ fastapi-scaffold add orders --dry-run               # 只预览，不写文件
 ```
 
 一条命令生成 8 个文件（实体 / DTO / 用例 / ORM 模型 / 仓储 / 路由 / 建表迁移 / 测试），
-并自动注册到路由、仓储协议、UnitOfWork、依赖注入和模型表。新文件由模板里的 `items` 样板渲染而来。
+并自动注册到路由、仓储协议、UnitOfWork、依赖注入和模型表。
+新项目的骨架里**没有任何业务模块**（没有登录、用户、示例数据），业务模块都用这条命令按需生成；生成的是不带登录的公开 CRUD 接口，登录、权限、缓存等按业务自行实现。
 单数形式按英文规则推断（`categories → category`），推断不了或不对时用 `--singular` 指定。
 
 每个参数做什么、默认值、什么时候用：执行 `fastapi-scaffold add --help` 查看，或看生成项目里 `AGENTS.md` 的第 4.0 节。
@@ -227,7 +228,7 @@ fastapi-scaffold info            # 版本与内置模板位置
 `fastapi-scaffold add orders --label 订单`，再按业务修改字段、补迁移、跑测试，而不是手写十几个文件；
 说“删掉订单模块”时，它会先 `remove orders --dry-run` 给你确认，再执行删除。
 
-AGENTS.md 同时包含项目的架构与开发规范，所以 AI 生成的代码会遵守同一套分层、命名、事务、缓存和接口文档约定。
+AGENTS.md 同时包含项目的架构与开发规范，所以 AI 生成的代码会遵守同一套分层、命名、事务和接口文档约定。
 如果 AI 发现本机没有 `fastapi-scaffold`，AGENTS.md 里也写了安装命令（会先征得你的同意）。
 
 > 创建**新项目**（`new`）发生在项目目录出现之前，此时还没有 AGENTS.md，需要你自己执行第 2 节的命令；

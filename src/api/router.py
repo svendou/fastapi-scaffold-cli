@@ -2,9 +2,5 @@
 
 from fastapi import APIRouter
 
-from src.api.routers import auth, items
-
 api_router = APIRouter(prefix="/api/v1")
-api_router.include_router(auth.router)
-api_router.include_router(items.router)
 # [scaffold:routers] fastapi-scaffold add 在此行之前注册新路由，勿删除

@@ -12,12 +12,7 @@ dependencies = [
     "asyncpg>=0.30",   # PostgreSQL：DATABASE__URL=postgresql+asyncpg://...
     "aiomysql>=0.2",   # MySQL：DATABASE__URL=mysql+aiomysql://...?charset=utf8mb4
     "alembic>=1.14",
-    # 缓存 / 任务队列
-    "redis>=5.2",
-    "arq>=0.26",
-    # 安全：passlib / python-jose 已长期无人维护，直接使用 bcrypt / PyJWT
-    "bcrypt>=4.2",
-    "pyjwt>=2.10",
+    "redis>=5.2",  # 开启 [redis] 时使用
     # 基础设施
     "httpx>=0.28",
     "loguru>=0.7.3",
@@ -45,6 +40,8 @@ default = true
 target-version = "py311"
 line-length = 88
 src = ["."]  # 项目根目录下的 src / tests 都是一方包
+# 脚手架仓库里的 add 样板（新项目里没有这个目录）：它们的路径不是项目根目录，由生成项目后的 lint 检查
+extend-exclude = ["scaffold_samples"]
 
 [tool.ruff.lint]
 select = ["E", "F", "W", "I", "N", "UP", "B", "SIM", "ASYNC", "S", "RUF"]

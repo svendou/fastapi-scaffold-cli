@@ -1,6 +1,7 @@
 """依赖注入组合根：把 infra 实现装配成业务层需要的端口与服务。
 
 路由只从这里取依赖（XxxDep），不直接 import infra 层，也不直接访问 app.state。
+业务服务的装配由 `fastapi-scaffold add` 自动追加在下方的“业务服务”区域。
 """
 
 from collections.abc import AsyncIterator
@@ -9,14 +10,11 @@ from typing import Annotated
 
 import httpx
 from fastapi import Depends, Query, Request
-from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
+from redis.asyncio import Redis
 
-from src.application.errors import AuthenticationError, FeatureDisabledError
-from src.application.ports import CacheStore, LanguageModel, TaskQueue, UnitOfWork
-from src.application.use_cases.auth import AuthService
-from src.application.use_cases.items import ItemService
+from src.application.errors import FeatureDisabledError
+from src.application.ports import LanguageModel, UnitOfWork
 from src.config.settings import Settings
-from src.domain.entities.user import User
 from src.infra.adapters.llm import OpenAICompatibleLLM
 from src.infra.db.unit_of_work import SqlAlchemyUnitOfWork
 
@@ -38,12 +36,13 @@ async def get_uow(request: Request) -> AsyncIterator[UnitOfWork]:
         yield SqlAlchemyUnitOfWork(session)
 
 
-async def get_cache(request: Request) -> CacheStore:
-    return request.app.state.cache
-
-
-async def get_task_queue(request: Request) -> TaskQueue:
-    return request.app.state.task_queue
+async def get_redis(request: Request) -> Redis:
+    redis = request.app.state.redis
+    if redis is None:
+        raise FeatureDisabledError(
+            "Redis 未启用：在 config.toml 的 [redis] 中设置 enabled = true，并在 .env 中填写 REDIS__URL"
+        )
+    return redis
 
 
 async def get_http_client(request: Request) -> httpx.AsyncClient:
@@ -52,8 +51,7 @@ async def get_http_client(request: Request) -> httpx.AsyncClient:
 
 SettingsDep = Annotated[Settings, Depends(get_settings)]
 UoWDep = Annotated[UnitOfWork, Depends(get_uow)]
-CacheDep = Annotated[CacheStore, Depends(get_cache)]
-TaskQueueDep = Annotated[TaskQueue, Depends(get_task_queue)]
+RedisDep = Annotated[Redis, Depends(get_redis)]
 HttpClientDep = Annotated[httpx.AsyncClient, Depends(get_http_client)]
 
 
@@ -69,43 +67,7 @@ LanguageModelDep = Annotated[LanguageModel, Depends(get_language_model)]
 # ---------- 业务服务 ----------
 
 
-async def get_auth_service(
-    request: Request, uow: UoWDep, tasks: TaskQueueDep
-) -> AuthService:
-    state = request.app.state
-    return AuthService(uow, state.password_hasher, state.token_service, tasks)
-
-
-AuthServiceDep = Annotated[AuthService, Depends(get_auth_service)]
-
-
-async def get_item_service(
-    uow: UoWDep, cache: CacheDep, settings: SettingsDep
-) -> ItemService:
-    return ItemService(uow, cache, settings.cache.item_ttl)
-
-
-ItemServiceDep = Annotated[ItemService, Depends(get_item_service)]
-
-
 # [scaffold:service-dependencies] fastapi-scaffold add 在此行之前插入新服务依赖，勿删除
-
-
-# ---------- 认证 ----------
-
-_bearer = HTTPBearer(auto_error=False)
-
-
-async def get_current_user(
-    auth: AuthServiceDep,
-    credentials: Annotated[HTTPAuthorizationCredentials | None, Depends(_bearer)],
-) -> User:
-    if credentials is None:
-        raise AuthenticationError("缺少访问令牌")
-    return await auth.authenticate(credentials.credentials)
-
-
-CurrentUserDep = Annotated[User, Depends(get_current_user)]
 
 
 # ---------- 通用参数 ----------

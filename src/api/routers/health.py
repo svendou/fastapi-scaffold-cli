@@ -11,7 +11,7 @@ router = APIRouter(prefix="/health", tags=["运维"])
 @router.get(
     "/live",
     summary="存活探针",
-    description="只检查进程是否在响应，不访问数据库和缓存。供容器重启策略使用，不受限流影响。",
+    description="只检查进程是否在响应，不访问数据库和 Redis。供容器重启策略使用。",
 )
 async def liveness() -> dict[str, str]:
     return {"status": "alive"}
@@ -21,7 +21,7 @@ async def liveness() -> dict[str, str]:
     "/ready",
     summary="就绪探针",
     description=(
-        "检查已启用的依赖（数据库、缓存）是否可用，全部可用返回 200，任一不可用返回 503；"
+        "检查已启用的依赖（数据库、Redis）是否可用，全部可用返回 200，任一不可用返回 503；"
         "未启用的依赖不检查。响应体的 checks 字段给出各依赖的状态。供负载均衡和部署脚本使用。"
     ),
 )
@@ -38,11 +38,12 @@ async def readiness(request: Request) -> JSONResponse:
             logger.warning("就绪检查：数据库不可用 {}", exc)
             checks["database"] = False
 
-    try:
-        checks["cache"] = await state.cache.ping()
-    except Exception as exc:
-        logger.warning("就绪检查：缓存不可用 {}", exc)
-        checks["cache"] = False
+    if state.redis is not None:  # Redis 未启用时不检查
+        try:
+            checks["redis"] = bool(await state.redis.ping())
+        except Exception as exc:
+            logger.warning("就绪检查：Redis 不可用 {}", exc)
+            checks["redis"] = False
 
     ready = all(checks.values())
     return JSONResponse(
