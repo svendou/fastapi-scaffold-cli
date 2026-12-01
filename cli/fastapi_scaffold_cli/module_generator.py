@@ -1,5 +1,6 @@
 """生成业务模块骨架，注册路由及数据库模块的仓储。"""
 
+import ast
 import json
 import re
 import shutil
@@ -17,10 +18,11 @@ RESERVED_NAMES = frozenset(
 )  # 与骨架里已有的 health 路由、common DTO 冲突
 
 ANCHOR_ROUTERS = "[scaffold:routers]"
-ANCHOR_PROTOCOLS = "[scaffold:repository-protocols]"
 ANCHOR_UOW_ATTRS = "[scaffold:uow-attributes]"
 ANCHOR_REPOSITORIES = "[scaffold:repositories]"
 SUPPORTED_PACKAGES = ("src", "app")
+REPOSITORY_PORTS = "{pkg}/application/ports/repositories"
+REPOSITORY_PORT_FILE = REPOSITORY_PORTS + "/{p}.py"
 
 # 共用的文件路径与职责说明。旧模块也用这些路径，remove 继续支持清理旧注册。
 COMMON_FILES = {
@@ -30,6 +32,7 @@ COMMON_FILES = {
     "tests/test_{p}.py": "覆盖模块的接口契约、业务行为和错误场景。",
 }
 DB_FILES = {
+    REPOSITORY_PORT_FILE: "声明用例可调用的仓储方法，具体实现位于 infra。",
     "{pkg}/domain/entities/{s}.py": "定义领域实体和实体自身的业务约束。",
     "{pkg}/infra/db/models/{s}.py": "定义 SQLAlchemy 模型和表结构，并在模型注册表登记。",
     "{pkg}/infra/repositories/{p}.py": "实现仓储端口，处理数据库读写和 ORM 与领域实体转换。",
@@ -42,7 +45,6 @@ _REQUIRED_PROJECT_FILES = (
     "{pkg}/main.py",
     "{pkg}/api/router.py",
     "{pkg}/api/dependencies.py",
-    "{pkg}/application/ports/repositories.py",
     "{pkg}/infra/db/unit_of_work.py",
     "{pkg}/infra/db/models/__init__.py",
 )
@@ -64,12 +66,27 @@ def check_project(project: Path) -> str:
     """校验项目结构完整，返回包名。"""
     package = detect_package(project)
     required = [p.format(pkg=package) for p in _REQUIRED_PROJECT_FILES]
+    required.append(repository_ports_path(project, package))
     missing = [p for p in required if not (project / p).is_file()]
     if missing or not (project / "alembic" / "versions").is_dir():
         raise GenerateError(
             f"{project} 不是 fastapi-scaffold 生成的项目（缺少 {(missing or ['alembic/versions'])[0]}）"
         )
     return package
+
+
+def repository_ports_path(project: Path, pkg: str) -> str:
+    """定位工作单元协议，兼容旧项目的单文件结构。"""
+    base = REPOSITORY_PORTS.format(pkg=pkg)
+    entry = f"{base}/__init__.py"
+    legacy = f"{base}.py"
+    if (project / entry).is_file():
+        if (project / legacy).exists():
+            raise GenerateError(
+                f"仓储端口路径冲突：{entry} 与 {legacy} 同时存在，请先核对这两个文件"
+            )
+        return entry
+    return legacy
 
 
 # ------------------------------------------------------------------ 命名 ---
@@ -338,10 +355,38 @@ def _format_files(project: Path, files: list[str]) -> bool:
     )
 
 
+def _move_ports_to_package(file: _TextFile, path: str) -> None:
+    """移入同名包时修正相对导入，保留已有协议和注释。"""
+    try:
+        tree = ast.parse(file.text, filename=path)
+    except SyntaxError as exc:
+        raise GenerateError(f"无法迁移 {path}：{exc}") from exc
+    lines = file.text.split("\n")
+    imports = sorted(
+        (
+            node
+            for node in ast.walk(tree)
+            if isinstance(node, ast.ImportFrom) and node.level
+        ),
+        key=lambda node: (node.lineno, node.col_offset),
+        reverse=True,
+    )
+    for node in imports:
+        index = node.lineno - 1
+        start = node.col_offset
+        raw = lines[index].encode()
+        match = re.match(rb"from[ \t]+(?=\.)", raw[start:])
+        if match is None:
+            raise GenerateError(f"请先将 {path}:{node.lineno} 的相对导入整理为常规写法")
+        at = start + match.end()
+        lines[index] = (raw[:at] + b"." + raw[at:]).decode()
+    file.text = "\n".join(lines)
+
+
 def _register_repository(
     project: Path, pkg: str, names: ModuleNames
-) -> dict[str, _TextFile]:
-    ports_path = f"{pkg}/application/ports/repositories.py"
+) -> tuple[dict[str, _TextFile], str | None]:
+    ports_path = repository_ports_path(project, pkg)
     uow_path = f"{pkg}/infra/db/unit_of_work.py"
     for rel in (ports_path, uow_path, f"{pkg}/infra/repositories/base.py"):
         if not (project / rel).is_file():
@@ -357,16 +402,19 @@ def _register_repository(
             f"仓储 {name} 已注册，请检查工作单元或指定不同的 --singular"
         )
 
-    ports.text = insert_before_anchor(
+    old_ports_path = None if ports_path.endswith("/__init__.py") else ports_path
+    if old_ports_path:
+        package_dir = project / old_ports_path.removesuffix(".py")
+        if package_dir.exists() and not package_dir.is_dir():
+            raise GenerateError(f"仓储端口目录冲突：{package_dir.relative_to(project)}")
+        _move_ports_to_package(ports, ports_path)
+        ports_path = f"{old_ports_path.removesuffix('.py')}/__init__.py"
+        if (project / ports_path).exists():
+            raise GenerateError(f"不能覆盖 {ports_path}")
+
+    ports.text = insert_import(
         ports.text,
-        ANCHOR_PROTOCOLS,
-        [
-            f"class {protocol}(Protocol):",
-            '    """模块仓储端口，按用例补充方法签名。"""',
-            "",
-            "",
-        ],
-        ports_path,
+        f"from {pkg}.application.ports.repositories.{name} import {protocol}",
     )
     ports.text = insert_before_anchor(
         ports.text, ANCHOR_UOW_ATTRS, [f"    {name}: {protocol}"], ports_path
@@ -380,7 +428,7 @@ def _register_repository(
         [f"        self.{name} = {implementation}(session)"],
         uow_path,
     )
-    return {ports_path: ports, uow_path: uow}
+    return {uow_path: uow, ports_path: ports}, old_ports_path
 
 
 def add_module(
@@ -402,7 +450,7 @@ def add_module(
         for pattern, role in files.items()
     }
     module_router = f"{pkg}/api/routers/{p}.py"
-    module_kind = "db-uow" if db else "no-db"
+    module_kind = "db-ports" if db else "no-db"
     tag = json.dumps(names.label, ensure_ascii=False)
     created[module_router] += (
         "\nfrom fastapi import APIRouter\n\n"
@@ -410,13 +458,23 @@ def add_module(
         f'router = APIRouter(prefix="/{p}", tags=[{tag}])\n'
     )
     if db:
+        created[REPOSITORY_PORT_FILE.format(pkg=pkg, p=p)] += (
+            "\nfrom typing import Protocol\n\n\n"
+            f"class {names.pascal}Repository(Protocol):\n"
+            '    """模块仓储协议。"""\n\n'
+            "    # TODO: 按用例需要声明仓储方法。\n"
+        )
         created[f"{pkg}/infra/repositories/{p}.py"] += (
             f"\nfrom {pkg}.infra.repositories.base import SqlRepository\n\n\n"
             f"class Sql{names.pascal}Repository(SqlRepository):\n"
             '    """按业务实现仓储方法，使用工作单元提供的会话。"""\n'
         )
 
-    conflicts = [rel for rel in created if (project / rel).exists()]
+    conflicts = [
+        rel
+        for rel in created
+        if (project / rel).exists() or (project / rel).with_suffix("").is_dir()
+    ]
     if conflicts:
         raise GenerateError(f"模块 {p} 已存在，文件冲突：{', '.join(conflicts)}")
 
@@ -431,9 +489,16 @@ def add_module(
     )
 
     edits = {route_rel: router}
+    old_ports_path = None
     if db:
-        edits.update(_register_repository(project, pkg, names))
+        repository_edits, old_ports_path = _register_repository(project, pkg, names)
+        edits.update(repository_edits)
     result = ModuleResult(created=sorted(created), modified=sorted(edits))
+    if old_ports_path:
+        new_ports_path = f"{old_ports_path.removesuffix('.py')}/__init__.py"
+        result.notes.append(
+            f"{old_ports_path} 迁至 {new_ports_path}，原导入路径继续可用"
+        )
     if dry_run:
         result.notes.append("dry-run：未写入任何文件")
         return result
@@ -442,6 +507,8 @@ def add_module(
         _write(project / rel_path, _TextFile(content, "\n"))
     for rel_path, file in edits.items():
         _write(project / rel_path, file)
+    if old_ports_path:
+        (project / old_ports_path).unlink()
 
     if fmt and not _format_files(project, [*result.created, *result.modified]):
         result.notes.append(

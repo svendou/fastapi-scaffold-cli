@@ -1,5 +1,7 @@
 import ast
 import hashlib
+import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -14,6 +16,9 @@ from fastapi_scaffold_cli.module_generator import (
     infer_singular,
     insert_import,
 )
+from fastapi_scaffold_cli.module_remover import apply_removal, plan_removal
+
+PORTS = "src/application/ports/repositories"
 
 
 @pytest.fixture
@@ -84,6 +89,7 @@ def test_add_module_creates_and_registers(project: Path, db: bool) -> None:
     }
     created.update(
         {
+            f"{PORTS}/amazon_threads.py",
             "src/domain/entities/amazon_thread.py",
             "src/infra/db/models/amazon_thread.py",
             "src/infra/repositories/amazon_threads.py",
@@ -99,7 +105,7 @@ def test_add_module_creates_and_registers(project: Path, db: bool) -> None:
     assert result.modified == (
         [
             "src/api/router.py",
-            "src/application/ports/repositories.py",
+            f"{PORTS}/__init__.py",
             "src/infra/db/unit_of_work.py",
         ]
         if db
@@ -119,6 +125,7 @@ def test_add_module_creates_and_registers(project: Path, db: bool) -> None:
             if rel
             in (
                 "src/api/routers/amazon_threads.py",
+                f"{PORTS}/amazon_threads.py",
                 "src/infra/repositories/amazon_threads.py",
             )
             else 1
@@ -126,8 +133,17 @@ def test_add_module_creates_and_registers(project: Path, db: bool) -> None:
         assert len(module.body) == expected
 
     if db:
-        ports = _text(project, "src/application/ports/repositories.py")
-        assert "class AmazonThreadRepository(Protocol):" in ports
+        protocol = ast.parse(_text(project, f"{PORTS}/amazon_threads.py")).body[-1]
+        assert isinstance(protocol, ast.ClassDef)
+        assert protocol.name == "AmazonThreadRepository"
+        assert isinstance(protocol.bases[0], ast.Name)
+        assert protocol.bases[0].id == "Protocol"
+        assert len(protocol.body) == 1 and ast.get_docstring(protocol)
+        ports = _text(project, f"{PORTS}/__init__.py")
+        assert (
+            "from src.application.ports.repositories.amazon_threads import AmazonThreadRepository"
+            in ports
+        )
         assert "    amazon_threads: AmazonThreadRepository" in ports
         assert "self.amazon_threads = SqlAmazonThreadRepository(session)" in _text(
             project, "src/infra/db/unit_of_work.py"
@@ -206,7 +222,7 @@ def test_missing_anchor_writes_nothing(project: Path) -> None:
 
 
 def test_db_requires_repository_anchor_before_writing(project: Path) -> None:
-    ports = project / "src/application/ports/repositories.py"
+    ports = project / f"{PORTS}/__init__.py"
     ports.write_text(
         ports.read_text(encoding="utf-8").replace(ANCHOR_UOW_ATTRS, "removed"),
         encoding="utf-8",
@@ -219,6 +235,66 @@ def test_db_requires_repository_anchor_before_writing(project: Path) -> None:
     assert add_module(project, names, db=False, fmt=False).modified == [
         "src/api/router.py"
     ]
+
+
+def test_db_add_moves_old_ports_and_preserves_imports(project: Path) -> None:
+    entry = project / f"{PORTS}/__init__.py"
+    old = project / f"{PORTS}.py"
+    old.write_text(
+        '"""原有项目的仓储协议。"""\n\n'
+        "from typing import Protocol\n\n"
+        "from .marker import Marker\n\n\n"
+        "class LegacyRepository(Protocol):\n"
+        "    async def get(self) -> Marker: ...\n\n\n"
+        "class UnitOfWork(Protocol):\n"
+        "    legacy: LegacyRepository\n"
+        "    # [scaffold:uow-attributes]\n",
+        encoding="utf-8",
+    )
+    old_text = old.read_text(encoding="utf-8")
+    entry.unlink()
+    entry.parent.rmdir()
+    (entry.parent.parent / "marker.py").write_text("Marker = int\n", encoding="utf-8")
+    names = build_names("orders", None, None)
+    before = _snapshot(project)
+    plan = add_module(project, names, dry_run=True)
+    assert any(f"{PORTS}.py 迁至 {PORTS}/__init__.py" in note for note in plan.notes)
+    assert _snapshot(project) == before
+
+    add_module(project, names, fmt=False)
+    assert not old.exists()
+    subprocess.run(
+        [
+            sys.executable,
+            "-B",
+            "-c",
+            "from src.application.ports.repositories import LegacyRepository, UnitOfWork; "
+            "from src.application.ports.repositories.orders import OrderRepository; "
+            "assert UnitOfWork.__annotations__['legacy'] is LegacyRepository; "
+            "assert UnitOfWork.__annotations__['orders'] is OrderRepository",
+        ],
+        cwd=project,
+        check=True,
+    )
+    apply_removal(plan_removal(project, "orders"), fmt=False)
+    assert not (entry.parent / "orders.py").exists()
+    assert entry.read_text(encoding="utf-8") == old_text.replace(
+        "from .marker", "from ..marker"
+    )
+
+
+def test_repository_paths_cannot_collide(project: Path) -> None:
+    names = build_names("repositories", None, None, db=False)
+    before = _snapshot(project)
+    with pytest.raises(GenerateError, match=r"文件冲突.*ports/repositories\.py"):
+        add_module(project, names, db=False, fmt=False)
+    assert _snapshot(project) == before
+
+    (project / f"{PORTS}.py").touch()
+    before = _snapshot(project)
+    with pytest.raises(GenerateError, match="仓储端口路径冲突"):
+        add_module(project, build_names("orders", None, None), fmt=False)
+    assert _snapshot(project) == before
 
 
 def test_dry_run_writes_nothing(project: Path) -> None:

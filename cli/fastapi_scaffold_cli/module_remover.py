@@ -1,9 +1,8 @@
 """remove：删除 add 生成的业务模块，并撤销它在已有文件中的注册。
 
 设计要点
-    1. 与 add 完全对称：删除 7 个模块文件，从 5 个已有文件中移除 add 插入的内容；
-       对刚 add 的模块执行 remove（加 --purge-migration）后，项目逐字节恢复原样
-    2. 先在内存中算出全部改动并展示，确认后才写盘；任何一步失败都不写入
+    1. 按生成模块时的布局删除模块文件并撤销注册，保留共享包和工作单元
+    2. 先在内存中算出全部改动并展示，确认后才写盘
     3. 迁移默认保留：已部署的表需要另写一个删表迁移，不能删历史迁移；
        只有 add 迁移仍是当前 head（说明之后没有任何迁移依赖它）时，才允许 --purge-migration 删除它
     4. 找不到的注册（可能被手动改过）跳过并提示，不报错；但模块完全不存在时报错
@@ -22,6 +21,7 @@ from fastapi_scaffold_cli.module_generator import (
     DB_FILES,
     MODULE_PATTERN,
     NO_DB_FILES,
+    REPOSITORY_PORT_FILE,
     ModuleNames,
     _format_files,
     _read,
@@ -32,12 +32,13 @@ from fastapi_scaffold_cli.module_generator import (
     check_project,
     detect_package,
     find_alembic_head,
+    repository_ports_path,
 )
 
 _ENTITY_IMPORT = re.compile(r"^from \w+\.domain\.entities\.(\w+) import \w+", re.M)
 _NO_DB_MODULE = re.compile(r"^# \[scaffold:no-db-module:([a-z][a-z0-9_]*)\]$", re.M)
 _MODULE = re.compile(
-    r"^# \[scaffold:module:(db-uow|db|no-db):([a-z][a-z0-9_]*)\]$", re.M
+    r"^# \[scaffold:module:(db-ports|db-uow|db|no-db):([a-z][a-z0-9_]*)\]$", re.M
 )
 
 
@@ -293,13 +294,14 @@ def plan_removal(
 
     # 1) 模块文件
     for pattern in COMMON_FILES | (DB_FILES if db else NO_DB_FILES):
+        if pattern == REPOSITORY_PORT_FILE and kind != "db-ports":
+            continue
         rel = pattern.format(pkg=pkg, s=s, p=p)
         if (project / rel).is_file():
             plan.delete.append(rel)
 
     # 2) 撤销各版本实际生成的注册。
     router_path = f"{pkg}/api/router.py"
-    ports_path = f"{pkg}/application/ports/repositories.py"
     dependency_path = f"{pkg}/api/dependencies.py"
     uow_path = f"{pkg}/infra/db/unit_of_work.py"
     steps = [
@@ -314,16 +316,31 @@ def plan_removal(
             lambda t: remove_line(t, f"api_router.include_router({p}.router)"),
         ),
     ]
-    if kind == "db-uow" or (not skeleton and db):
+    if db:
+        ports_path = repository_ports_path(project, pkg)
+    if kind == "db-ports":
+        steps.append(
+            (
+                ports_path,
+                f"import {pascal}Repository",
+                lambda t: remove_import_name(
+                    t,
+                    f"{pkg}.application.ports.repositories.{p}",
+                    f"{pascal}Repository",
+                ),
+            )
+        )
+    elif kind == "db-uow" or (not skeleton and db):
+        steps.append(
+            (
+                ports_path,
+                f"class {pascal}Repository",
+                lambda t: remove_class_block(t, f"class {pascal}Repository(Protocol):"),
+            )
+        )
+    if kind in ("db-ports", "db-uow") or (not skeleton and db):
         steps.extend(
             [
-                (
-                    ports_path,
-                    f"class {pascal}Repository",
-                    lambda t: remove_class_block(
-                        t, f"class {pascal}Repository(Protocol):"
-                    ),
-                ),
                 (
                     ports_path,
                     f"UnitOfWork.{p}",

@@ -59,7 +59,7 @@ fastapi-app/
 │   ├── domain/entities/        # 领域实体（dataclass），add --db 创建骨架
 │   ├── application/
 │   │   ├── errors.py           # AppError 体系（不含 HTTP 状态码）
-│   │   ├── ports/              # repositories.py · services.py（LLM）
+│   │   ├── ports/              # repositories/（工作单元和模块仓储协议）· services.py（LLM）
 │   │   ├── dto/                # common.py（Page）；add 创建业务 DTO 文件骨架
 │   │   └── use_cases/          # add 创建业务用例文件骨架
 │   ├── infra/
@@ -116,8 +116,9 @@ RequestContextMiddleware   生成/透传 X-Request-ID，访问日志，未捕获
 
 ## 4. 项目与模块操作
 
-本节以 CLI **v0.3.3** 为准，可用 `fastapi-scaffold --version` 核对。已有模块保留生成时的结构。
+本节以 CLI **v0.3.4** 为准，可用 `fastapi-scaffold --version` 核对。
 
+- v0.3.3 的 `add --db` 新建 7 个文件，仓储协议和工作单元都注册在 `ports/repositories.py`。
 - v0.3.1–v0.3.2 只注册路由，数据库仓储由业务接入。
 - v0.3.0 默认生成无数据库查询样板，`add --db` 生成 CRUD 和建表迁移。v0.2.1–v0.2.9 的 `add` 默认生成数据库 CRUD 和建表迁移。
 
@@ -152,11 +153,13 @@ RequestContextMiddleware   生成/透传 X-Request-ID，访问日志，未捕获
 | `src/infra/adapters/amazon_threads.py` | 外部服务适配 |
 | `tests/test_amazon_threads.py` | 接口及业务测试 |
 
-`add --db orders` 新建 7 个文件，包括路由、DTO、用例、测试、领域实体 `src/domain/entities/order.py`、ORM 模型 `src/infra/db/models/order.py` 和仓储 `src/infra/repositories/orders.py`。
+`add --db orders` 新建 8 个文件，包括路由、DTO、用例、测试、领域实体 `src/domain/entities/order.py`、ORM 模型 `src/infra/db/models/order.py`、仓储协议 `src/application/ports/repositories/orders.py` 和 SQL 仓储 `src/infra/repositories/orders.py`。
 
 每个文件顶部写明职责。两种命令都初始化模块的 `APIRouter`，并在 `src/api/router.py` 注册。
 
-`--db` 还会生成继承 `SqlRepository` 的仓储类骨架，在 `src/application/ports/repositories.py` 声明仓储协议和 `UnitOfWork` 属性，在 `src/infra/db/unit_of_work.py` 用当前会话创建仓储。例如 `add --db orders` 接好后，用例通过 `uow.orders` 使用 `OrderRepository` 声明的方法，运行时由 `SqlOrderRepository` 执行。
+`--db` 按模块名建立仓储协议文件，先生成带职责说明和 TODO 的 `OrderRepository` 类。它在 `src/application/ports/repositories/__init__.py` 注册 `UnitOfWork.orders`，在 `src/infra/db/unit_of_work.py` 用当前会话创建 `SqlOrderRepository`。用例通过 `uow.orders` 调用业务补齐的仓储方法。
+
+旧项目首次成功新增 `--db` 模块时，原 `ports/repositories.py` 移入 `ports/repositories/__init__.py`。已有协议及其导入路径保留，新增协议各用同名文件。可先用 `--dry-run` 查看这次移动。
 
 ### 4.3 生成之后必须做（AI 的工作）
 
@@ -178,7 +181,7 @@ RequestContextMiddleware   生成/透传 X-Request-ID，访问日志，未捕获
 
 ### 4.5 删除业务模块：remove
 
-保留模块路由中的 `# [scaffold:module:...]` 标记。`remove` 按它识别模块文件和自动注册项。v0.3.3 的数据库模块也会撤销自动生成的仓储协议和工作单元接线。手动添加的依赖、模型注册和引用由开发者检查和清理。
+保留模块路由中的 `# [scaffold:module:...]` 标记。`remove` 按它识别模块文件和自动注册项。从 v0.3.3 起，数据库模块的仓储协议和工作单元注册也会撤销。v0.3.4 生成的模块会删除独立的仓储协议文件，共用的包入口会保留。手动添加的依赖、模型注册和引用由开发者检查和清理。
 
 AI 按下面的顺序做（删除不可逆，**必须先让用户确认**）：
 

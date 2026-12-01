@@ -98,6 +98,17 @@ def _legacy_crud_migration(
     project: Path, module: str, revision: str, down_revision: str | None = None
 ) -> Path:
     result = add_module(project, build_names(module, None, None), fmt=False)
+    ports = project / "src/application/ports/repositories"
+    protocol = build_names(module, None, None).pascal + "Repository"
+    entry = ports / "__init__.py"
+    entry.write_text(
+        entry.read_text(encoding="utf-8").replace(
+            f"from src.application.ports.repositories.{module} import {protocol}",
+            f"class {protocol}(Protocol):\n    pass\n",
+        ),
+        encoding="utf-8",
+    )
+    (ports / f"{module}.py").unlink()
     router = project / next(path for path in result.created if "/api/routers/" in path)
     content = router.read_text(encoding="utf-8")
     router.write_text(
