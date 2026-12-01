@@ -32,10 +32,11 @@ fail() {
 }
 
 download() { # download <url> <dest>
+    # 连接 10 秒超时；下载速度低于 1KB/s 持续 20 秒即放弃，避免 GitHub 不通时无限挂起
     if command -v curl >/dev/null 2>&1; then
-        curl -fsSL --retry 2 --connect-timeout 10 -o "$2" "$1"
+        curl -fsSL --retry 1 --connect-timeout 10 --speed-limit 1024 --speed-time 20 -o "$2" "$1"
     elif command -v wget >/dev/null 2>&1; then
-        wget -q --timeout=15 -O "$2" "$1"
+        wget -q --timeout=20 --tries=2 -O "$2" "$1"
     else
         fail "需要 curl 或 wget"
     fi
@@ -140,7 +141,13 @@ main() {
 
     say "下载 $asset ..."
     # shellcheck disable=SC2086  # 下载源是不含空格的 URL，需要按空格拆分
-    fetch "$asset" "$tmp/$asset" $bases || fail "下载失败，已尝试：$bases"
+    if ! fetch "$asset" "$tmp/$asset" $bases; then
+        if [ -z "$mirror" ] && [ -z "${FASTAPI_SCAFFOLD_BASE_URL:-}" ]; then
+            fail "无法从 GitHub 下载。网络受限时请改用加速源：
+  curl -LsSf $DEFAULT_MIRROR/https://raw.githubusercontent.com/$REPO/main/install.sh | sh -s -- --mirror"
+        fi
+        fail "下载失败，已尝试：$bases"
+    fi
 
     if [ "${FASTAPI_SCAFFOLD_SKIP_VERIFY:-0}" != "1" ]; then
         # shellcheck disable=SC2086

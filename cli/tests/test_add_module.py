@@ -240,7 +240,7 @@ def test_import_helpers() -> None:
 def test_cli_add_module(project: Path, capsys: pytest.CaptureFixture[str]) -> None:
     code = main(
         [
-            "add-module",
+            "add",
             "orders",
             "--label",
             "订单",
@@ -259,7 +259,7 @@ def test_cli_add_module(project: Path, capsys: pytest.CaptureFixture[str]) -> No
 def test_cli_add_module_errors(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    assert main(["add-module", "status", "--path", str(tmp_path)]) == 1
+    assert main(["add", "status", "--path", str(tmp_path)]) == 1
     assert "--singular" in capsys.readouterr().err
-    assert main(["add-module", "orders", "--path", str(tmp_path)]) == 1
+    assert main(["add", "orders", "--path", str(tmp_path)]) == 1
     assert "不是 fastapi-scaffold" in capsys.readouterr().err

@@ -63,10 +63,15 @@ jobs:
           "$exe" new "$RUNNER_TEMP/smoke-api" --no-git --no-lock
           test -f "$RUNNER_TEMP/smoke-api/src/main.py"
           test -f "$RUNNER_TEMP/smoke-api/.env"
-          # add-module 依赖打包进可执行文件的 items 样板，需要实际跑一遍
-          "$exe" add-module orders --path "$RUNNER_TEMP/smoke-api" --no-format
+          # add / remove 依赖打包进可执行文件的 items 样板，需要实际跑一遍
+          "$exe" add orders --path "$RUNNER_TEMP/smoke-api" --no-format
           test -f "$RUNNER_TEMP/smoke-api/src/api/routers/orders.py"
           grep -q "orders.router" "$RUNNER_TEMP/smoke-api/src/api/router.py"
+          "$exe" remove orders --path "$RUNNER_TEMP/smoke-api" --yes --purge-migration --no-format
+          test ! -e "$RUNNER_TEMP/smoke-api/src/api/routers/orders.py"
+          ! grep -q "orders" "$RUNNER_TEMP/smoke-api/src/api/router.py"
+          # 不带参数时列出命令，不报错
+          "$exe" | grep -q "remove"
 
       - name: 整理发布文件名
         run: |
@@ -110,6 +115,17 @@ jobs:
         with:
           path: out
           merge-multiple: true
+      - uses: actions/checkout@v4
+        with:
+          path: src
+      - name: 校验标签与 __version__ 一致
+        run: |
+          version=$(sed -n 's/^__version__ = "\(.*\)"$/\1/p' src/cli/fastapi_scaffold_cli/__init__.py)
+          if [ "cli-v$version" != "$GITHUB_REF_NAME" ]; then
+            echo "::error::标签 $GITHUB_REF_NAME 与 __version__=$version 不一致，请先修改版本号"
+            exit 1
+          fi
+          echo "$version" > out/VERSION.txt
       - name: 生成校验和
         run: cd out && sha256sum * > SHA256SUMS.txt
       - uses: softprops/action-gh-release@v2

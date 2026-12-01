@@ -24,13 +24,13 @@ class ItemRepository(Protocol):
     async def delete(self, item_id: str) -> None: ...
 
 
-# [scaffold:repository-protocols] add-module 在此行之前插入新仓储协议，勿删除
+# [scaffold:repository-protocols] fastapi-scaffold add 在此行之前插入新仓储协议，勿删除
 class UnitOfWork(Protocol):
     """一次请求一个事务边界。写操作必须显式 commit，未提交的修改在请求结束时回滚。"""
 
     users: UserRepository
     items: ItemRepository
-    # [scaffold:uow-attributes] add-module 在此行之前插入新仓储属性，勿删除
+    # [scaffold:uow-attributes] fastapi-scaffold add 在此行之前插入新仓储属性，勿删除
 
     async def commit(self) -> None: ...
     async def rollback(self) -> None: ...

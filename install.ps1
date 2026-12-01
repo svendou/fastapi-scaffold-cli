@@ -87,7 +87,16 @@ function Install-FastapiScaffold {
     try {
         $file = Join-Path $tmp $asset
         Write-Host "Downloading $asset ..."
-        [void](Get-FromSources -Name $asset -Dest $file -Sources $bases)
+        try {
+            [void](Get-FromSources -Name $asset -Dest $file -Sources $bases -TimeoutSec 300)
+        } catch {
+            if (-not $env:FASTAPI_SCAFFOLD_MIRROR -and -not $env:FASTAPI_SCAFFOLD_BASE_URL) {
+                throw ("Cannot download from GitHub. If your network blocks it, use the mirror installer:`n" +
+                    "  powershell -ExecutionPolicy ByPass -c `"[Environment]::SetEnvironmentVariable('FASTAPI_SCAFFOLD_MIRROR','1'); " +
+                    "irm $defaultMirror/https://raw.githubusercontent.com/$repo/main/install.ps1 | iex`"")
+            }
+            throw
+        }
 
         if ($env:FASTAPI_SCAFFOLD_SKIP_VERIFY -ne '1') {
             $sums = Join-Path $tmp 'SHA256SUMS.txt'

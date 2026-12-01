@@ -67,7 +67,7 @@ powershell -ExecutionPolicy ByPass -c "[Environment]::SetEnvironmentVariable('FA
 fastapi-scaffold --version
 ```
 
-- **升级**：重新执行上面的安装命令即可（程序正在运行时先关掉它）
+- **更新**：`fastapi-scaffold update`（GitHub 慢时加 `--mirror`；macOS / Linux 装在 `/usr/local/bin` 时用 `sudo fastapi-scaffold update`），也可以重新执行上面的安装命令
 - **卸载**：
   - macOS / Linux：`curl -LsSf https://raw.githubusercontent.com/svendou/fastapi-scaffold-cli/main/install.sh | sh -s -- uninstall`
   - Windows：`Remove-Item (Get-Command fastapi-scaffold).Source`
@@ -105,6 +105,16 @@ uv tool install "git+https://github.com/svendou/fastapi-scaffold-cli#subdirector
 
 ## 2. 使用
 
+只输入 `fastapi-scaffold` 会列出全部命令；只输入命令名（如 `fastapi-scaffold add`）会列出它的参数说明和示例。
+
+```text
+fastapi-scaffold new <目录>        创建新项目
+fastapi-scaffold add <模块名>      在当前项目新增业务模块
+fastapi-scaffold remove <模块名>   删除 add 添加的业务模块
+fastapi-scaffold update            更新 fastapi-scaffold 到最新版本
+fastapi-scaffold info              显示版本与内置模板位置
+```
+
 ### 创建项目
 
 ```bash
@@ -135,19 +145,46 @@ uv run python -m src.main                # http://localhost:18089/docs
 
 生成的项目需要 [uv](https://docs.astral.sh/uv/) 与 Python 3.11+；CLI 本身不依赖它们。
 
-### 新增业务模块
+### 新增业务模块：add
 
 在项目根目录执行：
 
 ```bash
-fastapi-scaffold add-module orders --label 订单           # 模块名用复数、小写下划线
-fastapi-scaffold add-module line_items --singular line_item
-fastapi-scaffold add-module orders --dry-run               # 只预览，不写文件
+fastapi-scaffold add orders --label 订单           # 模块名用复数、小写下划线
+fastapi-scaffold add line_items --singular line_item
+fastapi-scaffold add orders --dry-run               # 只预览，不写文件
 ```
 
 一条命令生成 8 个文件（实体 / DTO / 用例 / ORM 模型 / 仓储 / 路由 / 建表迁移 / 测试），
 并自动注册到路由、仓储协议、UnitOfWork、依赖注入和模型表。新文件由模板里的 `items` 样板渲染而来。
 单数形式按英文规则推断（`categories → category`），推断不了或不对时用 `--singular` 指定。
+
+### 删除业务模块：remove
+
+删除 `add` 添加的模块：删掉那 7 个模块文件，并撤销它在已有文件里的注册。
+
+```bash
+fastapi-scaffold remove orders --dry-run            # 先预览要删除和修改的内容
+fastapi-scaffold remove orders                      # 确认后删除；建表迁移保留
+fastapi-scaffold remove orders --purge-migration    # 刚 add、迁移还没执行过：连迁移一起删，项目恢复原样
+```
+
+- 执行前会列出全部改动并要求输入 `y` 确认；脚本或 AI 等非交互环境需加 `--yes`
+- 未提交到 git 的文件会特别标出（删除后无法找回）
+- 已部署过的模块不要加 `--purge-migration`：保留建表迁移，再用 `alembic revision --autogenerate -m "drop orders"` 生成删表迁移
+
+### 更新工具：update
+
+```bash
+fastapi-scaffold update                 # 更新到最新版（下载 → 校验 SHA-256 → 替换自身）
+fastapi-scaffold update --check         # 只检查有没有新版本
+fastapi-scaffold update --mirror        # GitHub 访问慢时使用加速源，失败自动回退直连
+fastapi-scaffold update --to 0.2.0      # 安装指定版本（可降级）
+```
+
+macOS / Linux 装在 `/usr/local/bin` 时普通用户没有写权限，用 `sudo fastapi-scaffold update`。
+通过 `uv tool install` 安装的用 `uv tool install --force "git+https://github.com/svendou/fastapi-scaffold-cli#subdirectory=cli"` 更新。
+
 详细约定见生成项目里的 `AGENTS.md` 第 4 节。
 
 ### 其他命令
@@ -162,7 +199,8 @@ fastapi-scaffold info            # 版本与内置模板位置
 
 **不需要单独安装任何东西。** 每个生成的项目根目录都有 `AGENTS.md`，Claude Code、Cursor、Codex、Copilot 等 AI 编码助手进入项目时会自动读取它。
 里面第 4 节写明了命令行工具怎么用：比如你对 AI 说“新增一个订单模块”，它读到这一节后会自己执行
-`fastapi-scaffold add-module orders --label 订单`，再按业务修改字段、补迁移、跑测试，而不是手写十几个文件。
+`fastapi-scaffold add orders --label 订单`，再按业务修改字段、补迁移、跑测试，而不是手写十几个文件；
+说“删掉订单模块”时，它会先 `remove orders --dry-run` 给你确认，再执行删除。
 
 AGENTS.md 同时包含项目的架构与开发规范，所以 AI 生成的代码会遵守同一套分层、命名、事务、缓存和接口文档约定。
 如果 AI 发现本机没有 `fastapi-scaffold`，AGENTS.md 里也写了安装命令（会先征得你的同意）。
@@ -187,10 +225,15 @@ AGENTS.md 同时包含项目的架构与开发规范，所以 AI 生成的代码
 
 ## 5. 发布新版本
 
+版本号按 `主.次.修订` 递增，日常修改只加修订号（如 `0.2.0 → 0.2.1`）：
+
 ```bash
-# 1. 修改 cli/fastapi_scaffold_cli/__init__.py 中的 __version__
-git tag cli-v0.2.0 && git push origin cli-v0.2.0
+# 1. 修改 cli/fastapi_scaffold_cli/__init__.py 中的 __version__，如 0.2.1
+# 2. 提交推送后打同名标签
+git tag cli-v0.2.1 && git push origin cli-v0.2.1
 ```
+
+标签与 `__version__` 不一致时，发布任务会失败，不会发布错误的版本。
 
 流水线会产出并上传：
 
@@ -198,6 +241,7 @@ git tag cli-v0.2.0 && git push origin cli-v0.2.0
 fastapi-scaffold-cli-linux-x64          fastapi-scaffold-cli-linux-arm64（私有仓库可能没有）
 fastapi-scaffold-cli-macos-arm64        fastapi-scaffold-cli-windows-x64.exe
 fastapi-scaffold-cli-*.whl / *.tar.gz   SHA256SUMS.txt
+VERSION.txt（供 fastapi-scaffold update 读取最新版本号）
 ```
 
 `install.sh` / `install.ps1` 按这些文件名和 `SHA256SUMS.txt` 下载并校验，改名需要同步修改两个脚本。

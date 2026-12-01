@@ -1,0 +1,191 @@
+import hashlib
+from pathlib import Path
+
+import pytest
+from fastapi_scaffold_cli.generator import GenerateError, ProjectOptions, generate
+from fastapi_scaffold_cli.main import main
+from fastapi_scaffold_cli.module_generator import add_module, build_names
+from fastapi_scaffold_cli.module_remover import (
+    apply_removal,
+    plan_removal,
+    remove_function_and_alias,
+    remove_import_name,
+)
+
+
+@pytest.fixture
+def project(tmp_path: Path) -> Path:
+    target = tmp_path / "shop-api"
+    generate(
+        ProjectOptions(
+            target=target,
+            name="shop-api",
+            title="Shop",
+            port=18089,
+            git=False,
+            lock=False,
+        )
+    )
+    return target
+
+
+def _snapshot(root: Path) -> dict[str, str]:
+    return {
+        p.relative_to(root).as_posix(): hashlib.sha256(p.read_bytes()).hexdigest()
+        for p in root.rglob("*")
+        if p.is_file()
+    }
+
+
+def _remove(project: Path, plural: str, **kw) -> list[str]:
+    return apply_removal(plan_removal(project, plural, **kw), fmt=False)
+
+
+def test_add_then_remove_restores_project_byte_for_byte(project: Path) -> None:
+    before = _snapshot(project)
+    add_module(project, build_names("orders", None, "订单"), fmt=False)
+    assert _snapshot(project) != before
+
+    _remove(project, "orders", purge_migration=True)
+    assert _snapshot(project) == before
+
+
+def test_remove_one_of_two_modules_keeps_the_other(project: Path) -> None:
+    add_module(project, build_names("orders", None, None), fmt=False)
+    after_orders = _snapshot(project)
+    add_module(project, build_names("customers", None, None), fmt=False)
+
+    # customers 的迁移是当前 head，可以连迁移一起删，结果应与只加了 orders 时一致
+    _remove(project, "customers", purge_migration=True)
+    assert _snapshot(project) == after_orders
+
+
+def test_default_keeps_migration_and_explains_next_step(project: Path) -> None:
+    result = add_module(project, build_names("orders", None, None), fmt=False)
+    migration = next(c for c in result.created if c.endswith("_add_orders.py"))
+
+    notes = _remove(project, "orders")
+    assert (project / migration).is_file()
+    assert any("drop orders" in note for note in notes)
+    assert not (project / "src/api/routers/orders.py").exists()
+    router = (project / "src/api/router.py").read_text(encoding="utf-8")
+    assert "orders" not in router
+
+
+def test_purge_refused_when_migration_is_not_head(project: Path) -> None:
+    add_module(project, build_names("orders", None, None), fmt=False)
+    add_module(project, build_names("customers", None, None), fmt=False)
+    before = _snapshot(project)
+    with pytest.raises(GenerateError, match="不是当前 alembic head"):
+        plan_removal(project, "orders", purge_migration=True)
+    assert _snapshot(project) == before
+
+
+def test_singular_is_read_from_code(project: Path) -> None:
+    # movies 按英文规则会推成 movy；add 时用 --singular 指定了 movie，remove 应能自己读出来
+    add_module(project, build_names("movies", "movie", None), fmt=False)
+    plan = plan_removal(project, "movies")
+    assert plan.names.singular == "movie"
+    assert "src/domain/entities/movie.py" in plan.delete
+    assert not plan.not_found
+
+
+def test_compound_name(project: Path) -> None:
+    before = _snapshot(project)
+    add_module(project, build_names("line_items", None, None), fmt=False)
+    _remove(project, "line_items", purge_migration=True)
+    assert _snapshot(project) == before
+
+
+def test_can_remove_sample_items_module(project: Path) -> None:
+    plan = plan_removal(project, "items")
+    assert "src/api/routers/items.py" in plan.delete
+    apply_removal(plan, fmt=False)
+    router = (project / "src/api/router.py").read_text(encoding="utf-8")
+    assert "from src.api.routers import auth\n" in router
+    assert "items.router" not in router
+
+
+def test_missing_module_and_reserved_names(project: Path) -> None:
+    with pytest.raises(GenerateError, match="没有找到模块"):
+        plan_removal(project, "orders")
+    with pytest.raises(GenerateError):
+        plan_removal(project, "users")
+
+
+def test_manual_edits_are_skipped_not_fatal(project: Path) -> None:
+    add_module(project, build_names("orders", None, None), fmt=False)
+    router = project / "src/api/router.py"
+    router.write_text(
+        router.read_text(encoding="utf-8").replace(
+            "api_router.include_router(orders.router)\n", ""
+        ),
+        encoding="utf-8",
+    )
+    plan = plan_removal(project, "orders")
+    assert any("include_router(orders.router)" in item for item in plan.not_found)
+    apply_removal(plan, fmt=False)
+    assert "orders" not in router.read_text(encoding="utf-8")
+
+
+def test_dry_run_and_confirmation(
+    project: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    add_module(project, build_names("orders", None, None), fmt=False)
+    before = _snapshot(project)
+
+    assert main(["remove", "orders", "--path", str(project), "--dry-run"]) == 0
+    assert "src/api/routers/orders.py" in capsys.readouterr().out
+    assert _snapshot(project) == before
+
+    # 非交互环境（测试中 stdin 不是终端）且没有 --yes：拒绝执行
+    assert main(["remove", "orders", "--path", str(project), "--no-format"]) == 1
+    assert "--yes" in capsys.readouterr().err
+    assert _snapshot(project) == before
+
+    # 交互环境回答 n：不改动
+    monkeypatch.setattr("sys.stdin.isatty", lambda: True)
+    monkeypatch.setattr("builtins.input", lambda _prompt: "n")
+    assert main(["remove", "orders", "--path", str(project), "--no-format"]) == 1
+    assert _snapshot(project) == before
+
+    monkeypatch.setattr("builtins.input", lambda _prompt: "y")
+    assert main(["remove", "orders", "--path", str(project), "--no-format"]) == 0
+    assert not (project / "src/api/routers/orders.py").exists()
+
+
+def test_cli_remove_with_yes(project: Path) -> None:
+    add_module(project, build_names("orders", None, None), fmt=False)
+    code = main(
+        [
+            "remove",
+            "orders",
+            "--path",
+            str(project),
+            "--yes",
+            "--purge-migration",
+            "--no-format",
+        ]
+    )
+    assert code == 0
+    assert not list((project / "alembic" / "versions").glob("*_add_orders.py"))
+
+
+def test_text_helpers() -> None:
+    text, found = remove_import_name("from m import a, b, c\nx = 1\n", "m", "b")
+    assert found and text == "from m import a, c\nx = 1\n"
+    text, found = remove_import_name("from m import (\n    a,\n    b,\n)\n", "m", "a")
+    assert found and text == "from m import b\n"
+    text, found = remove_import_name("from m import a  # noqa: F401\ny = 2\n", "m", "a")
+    assert found and text == "y = 2\n"
+    _, found = remove_import_name("from m import a\n", "m", "z")
+    assert not found
+
+    source = (
+        "A = 1\n\n\nasync def get_x_service(\n    uow,\n) -> X:\n    return X()\n\n\n"
+        "XServiceDep = Annotated[\n    X, Depends(get_x_service)\n]\n\n\n# anchor\n"
+    )
+    text, found = remove_function_and_alias(
+        source, "async def get_x_service(", "XServiceDep ="
+    )
+    assert found and text == "A = 1\n\n\n# anchor\n"

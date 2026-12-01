@@ -64,9 +64,9 @@ def test_cli_command_in_docs_is_not_rewritten(tmp_path: Path) -> None:
     generate(_opts(target))
 
     agents = (target / "AGENTS.md").read_text(encoding="utf-8")
-    assert "fastapi-scaffold add-module orders" in agents
+    assert "fastapi-scaffold add orders" in agents
     assert "order-service/" in agents  # 目录树标题被替换成了项目名
-    assert "order-service add-module" not in agents
+    assert "order-service add " not in agents
 
     # 模板占位符不能残留在任何文本文件里
     for path in target.rglob("*"):

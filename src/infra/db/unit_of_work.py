@@ -13,7 +13,7 @@ class SqlAlchemyUnitOfWork:
         self.session = session
         self.users = SqlUserRepository(session)
         self.items = SqlItemRepository(session)
-        # [scaffold:repositories] add-module 在此行之前注册新仓储（同步 UnitOfWork 协议），勿删除
+        # [scaffold:repositories] fastapi-scaffold add 在此行之前注册新仓储（同步 UnitOfWork 协议），勿删除
 
     async def commit(self) -> None:
         try:

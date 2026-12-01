@@ -1,0 +1,330 @@
+"""remove：删除 add 生成的业务模块，并撤销它在已有文件中的注册。
+
+设计要点
+    1. 与 add 完全对称：删除 7 个模块文件，从 5 个已有文件中移除 add 插入的内容；
+       对刚 add 的模块执行 remove（加 --purge-migration）后，项目逐字节恢复原样
+    2. 先在内存中算出全部改动并展示，确认后才写盘；任何一步失败都不写入
+    3. 迁移默认保留：已部署的表需要另写一个删表迁移，不能删历史迁移；
+       只有 add 迁移仍是当前 head（说明之后没有任何迁移依赖它）时，才允许 --purge-migration 删除它
+    4. 找不到的注册（可能被手动改过）跳过并提示，不报错；但模块完全不存在时报错
+"""
+
+import re
+import shutil
+import subprocess
+from dataclasses import dataclass, field
+from pathlib import Path
+
+from fastapi_scaffold_cli.generator import GenerateError
+from fastapi_scaffold_cli.module_generator import (
+    _REQUIRED_PROJECT_FILES,
+    _SAMPLES,
+    ModuleNames,
+    _format_files,
+    _read,
+    _scan_imports,
+    _TextFile,
+    _write,
+    build_names,
+    find_alembic_head,
+)
+
+_ENTITY_IMPORT = re.compile(r"^from src\.domain\.entities\.(\w+) import \w+", re.M)
+
+
+# ------------------------------------------------------------- 文本编辑 ---
+
+
+def remove_import_name(text: str, module: str, name: str) -> tuple[str, bool]:
+    """从 `from module import a, b` 中去掉 name；去掉后为空则删除整条 import。"""
+    lines = text.split("\n")
+    for imp in _scan_imports(lines):
+        if not (imp.is_from and imp.module == module):
+            continue
+        block = [line.split("#", 1)[0] for line in lines[imp.start : imp.end + 1]]
+        body = "\n".join(block).split(" import ", 1)[1]
+        names = [
+            n.strip()
+            for n in body.replace("(", " ")
+            .replace(")", " ")
+            .replace("\n", " ")
+            .split(",")
+            if n.strip()
+        ]
+        if name not in names:
+            continue
+        remaining = [n for n in names if n != name]
+        if not remaining:
+            replacement: list[str] = []
+        else:
+            single = f"from {module} import {', '.join(remaining)}"
+            replacement = (
+                [single]
+                if len(single) <= 88
+                else [f"from {module} import (", *[f"    {n}," for n in remaining], ")"]
+            )
+        lines[imp.start : imp.end + 1] = replacement
+        return "\n".join(lines), True
+    return text, False
+
+
+def remove_line(text: str, line: str) -> tuple[str, bool]:
+    """删除与 line 完全相同（忽略行尾空白）的第一行。"""
+    lines = text.split("\n")
+    for i, current in enumerate(lines):
+        if current.rstrip() == line:
+            del lines[i]
+            return "\n".join(lines), True
+    return text, False
+
+
+def remove_class_block(text: str, header: str) -> tuple[str, bool]:
+    """删除以 header 开头的顶层类，连同它后面的空行（直到下一个顶层语句）。"""
+    lines = text.split("\n")
+    for start, current in enumerate(lines):
+        if current.rstrip() == header:
+            end = start + 1
+            while end < len(lines) and (
+                not lines[end].strip() or lines[end][0] in " \t"
+            ):
+                end += 1
+            del lines[start:end]
+            return "\n".join(lines), True
+    return text, False
+
+
+def remove_function_and_alias(
+    text: str, func_prefix: str, alias_prefix: str
+) -> tuple[str, bool]:
+    """删除 `async def get_x_service(...)` 到 `XServiceDep = ...` 这一段，以及其后最多两行空行。"""
+    lines = text.split("\n")
+    start = next(
+        (i for i, line in enumerate(lines) if line.startswith(func_prefix)), None
+    )
+    if start is None:
+        return text, False
+    alias = next(
+        (i for i in range(start, len(lines)) if lines[i].startswith(alias_prefix)), None
+    )
+    if alias is None:
+        return text, False
+    end = alias
+    depth = lines[end].count("[") - lines[end].count("]")
+    while depth > 0 and end + 1 < len(lines):  # 别名被格式化成多行时一并删除
+        end += 1
+        depth += lines[end].count("[") - lines[end].count("]")
+    end += 1
+    blanks = 0
+    while end < len(lines) and not lines[end].strip() and blanks < 2:
+        end += 1
+        blanks += 1
+    del lines[start:end]
+    return "\n".join(lines), True
+
+
+# ------------------------------------------------------------------ 计划 ---
+
+
+def detect_singular(project: Path, plural: str) -> str | None:
+    """从模块仓储文件的 import 中读出实体名（单数），避免英文规则推断出错。"""
+    repo = project / "src" / "infra" / "repositories" / f"{plural}.py"
+    if not repo.is_file():
+        return None
+    match = _ENTITY_IMPORT.search(repo.read_text(encoding="utf-8"))
+    return match.group(1) if match else None
+
+
+def _revision_of(path: Path) -> str | None:
+    match = re.search(
+        r'^revision\s*(?::[^=\n]+)?=\s*["\']([^"\']+)["\']',
+        path.read_text(encoding="utf-8"),
+        re.M,
+    )
+    return match.group(1) if match else None
+
+
+def _uncommitted(project: Path, files: list[str]) -> list[str]:
+    """返回 git 中未提交（修改过或从未提交）的文件；删除它们后无法用 git 找回。"""
+    git = shutil.which("git")
+    if git is None or not (project / ".git").exists() or not files:
+        return []
+    try:
+        result = subprocess.run(  # noqa: S603
+            [git, "status", "--porcelain", "--", *files],
+            cwd=project,
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+    except (OSError, subprocess.CalledProcessError):
+        return []
+    return sorted(
+        line[3:].strip() for line in result.stdout.splitlines() if line.strip()
+    )
+
+
+@dataclass(slots=True)
+class RemovalPlan:
+    project: Path
+    names: ModuleNames
+    delete: list[str] = field(default_factory=list)
+    edits: dict[str, _TextFile] = field(default_factory=dict)
+    unregistered: list[str] = field(default_factory=list)
+    not_found: list[str] = field(default_factory=list)
+    migration: str | None = None
+    purge_migration: bool = False
+    uncommitted: list[str] = field(default_factory=list)
+    notes: list[str] = field(default_factory=list)
+
+
+def plan_removal(
+    project: Path,
+    plural: str,
+    *,
+    singular: str | None = None,
+    purge_migration: bool = False,
+) -> RemovalPlan:
+    missing = [p for p in _REQUIRED_PROJECT_FILES if not (project / p).is_file()]
+    versions_dir = project / "alembic" / "versions"
+    if missing or not versions_dir.is_dir():
+        raise GenerateError(
+            f"{project} 不是 fastapi-scaffold 生成的项目（缺少 {(missing or ['alembic/versions'])[0]}）"
+        )
+    names = build_names(plural, singular or detect_singular(project, plural), None)
+    p, s, pascal = names.plural, names.singular, names.pascal
+    plan = RemovalPlan(project=project, names=names)
+
+    # 1) 模块文件
+    for _, pattern in _SAMPLES:
+        rel = pattern.format(s=s, p=p)
+        if (project / rel).is_file():
+            plan.delete.append(rel)
+
+    # 2) 撤销注册：每一项都与 add 插入的内容一一对应
+    steps = [
+        (
+            "src/application/ports/repositories.py",
+            f"import {pascal}",
+            lambda t: remove_import_name(t, f"src.domain.entities.{s}", pascal),
+        ),
+        (
+            "src/application/ports/repositories.py",
+            f"class {pascal}Repository",
+            lambda t: remove_class_block(t, f"class {pascal}Repository(Protocol):"),
+        ),
+        (
+            "src/application/ports/repositories.py",
+            f"UnitOfWork.{p}",
+            lambda t: remove_line(t, f"    {p}: {pascal}Repository"),
+        ),
+        (
+            "src/infra/db/unit_of_work.py",
+            f"import Sql{pascal}Repository",
+            lambda t: remove_import_name(
+                t, f"src.infra.repositories.{p}", f"Sql{pascal}Repository"
+            ),
+        ),
+        (
+            "src/infra/db/unit_of_work.py",
+            f"self.{p}",
+            lambda t: remove_line(
+                t, f"        self.{p} = Sql{pascal}Repository(session)"
+            ),
+        ),
+        (
+            "src/api/dependencies.py",
+            f"import {pascal}Service",
+            lambda t: remove_import_name(
+                t, f"src.application.use_cases.{p}", f"{pascal}Service"
+            ),
+        ),
+        (
+            "src/api/dependencies.py",
+            f"get_{s}_service / {pascal}ServiceDep",
+            lambda t: remove_function_and_alias(
+                t, f"async def get_{s}_service(", f"{pascal}ServiceDep ="
+            ),
+        ),
+        (
+            "src/api/router.py",
+            f"import {p}",
+            lambda t: remove_import_name(t, "src.api.routers", p),
+        ),
+        (
+            "src/api/router.py",
+            f"include_router({p}.router)",
+            lambda t: remove_line(t, f"api_router.include_router({p}.router)"),
+        ),
+        (
+            "src/infra/db/models/__init__.py",
+            f"import {pascal}Model",
+            lambda t: remove_import_name(
+                t, f"src.infra.db.models.{s}", f"{pascal}Model"
+            ),
+        ),
+    ]
+    for rel, label, transform in steps:
+        file = plan.edits.get(rel) or _read(project / rel)
+        new_text, found = transform(file.text)
+        if found:
+            file.text = new_text
+            plan.edits[rel] = file
+            plan.unregistered.append(f"{rel}: {label}")
+        else:
+            plan.not_found.append(f"{rel}: {label}")
+
+    if not plan.delete and not plan.unregistered:
+        raise GenerateError(
+            f"项目中没有找到模块 {p}（单数 {s}）。如果单数不是 {s}，请用 --singular 指定"
+        )
+
+    # 3) 迁移
+    candidates = sorted(versions_dir.glob(f"*_add_{p}.py"))
+    if candidates:
+        plan.migration = candidates[-1].relative_to(project).as_posix()
+    if purge_migration:
+        if plan.migration is None:
+            raise GenerateError(
+                f"没有找到 {p} 的建表迁移（*_add_{p}.py），无法 --purge-migration"
+            )
+        revision = _revision_of(project / plan.migration)
+        head = find_alembic_head(versions_dir)
+        if revision != head:
+            raise GenerateError(
+                f"{plan.migration} 不是当前 alembic head（head 为 {head}），之后的迁移依赖它，不能删除。"
+                "请去掉 --purge-migration，另写一个删表迁移"
+            )
+        plan.purge_migration = True
+        plan.delete.append(plan.migration)
+
+    plan.uncommitted = _uncommitted(project, plan.delete)
+    return plan
+
+
+def apply_removal(plan: RemovalPlan, *, fmt: bool = True) -> list[str]:
+    """执行删除计划，返回提示信息。"""
+    for rel, file in plan.edits.items():
+        _write(plan.project / rel, file)
+    for rel in plan.delete:
+        (plan.project / rel).unlink()
+
+    notes: list[str] = []
+    if fmt and plan.edits:
+        notes.append(
+            "已用 ruff 整理被修改文件的格式"
+            if _format_files(plan.project, sorted(plan.edits))
+            else "未能运行 ruff（请先 uv sync），可稍后执行 uv run ruff format ."
+        )
+    p = plan.names.plural
+    if plan.purge_migration:
+        notes.append(
+            f"已删除建表迁移 {plan.migration}。如果本地数据库已执行过它，"
+            f"请先 uv run alembic downgrade -1 再删除，或手动删掉 {p} 表"
+        )
+    elif plan.migration:
+        notes.append(
+            f"建表迁移 {plan.migration} 已保留（历史迁移不能删）。"
+            f'表 {p} 仍在数据库中：请执行 uv run alembic revision --autogenerate -m "drop {p}" '
+            "生成删表迁移并人工检查（需要连接已升级到最新的数据库）；在此之前 alembic check 会提示不一致"
+        )
+    return notes

@@ -83,7 +83,7 @@ async def get_item_service(
 ItemServiceDep = Annotated[ItemService, Depends(get_item_service)]
 
 
-# [scaffold:service-dependencies] add-module 在此行之前插入新服务依赖，勿删除
+# [scaffold:service-dependencies] fastapi-scaffold add 在此行之前插入新服务依赖，勿删除
 
 
 # ---------- 认证 ----------

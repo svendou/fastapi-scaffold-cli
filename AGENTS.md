@@ -127,16 +127,18 @@ RequestContextMiddleware   生成/透传 X-Request-ID，访问日志，未捕获
 
 ---
 
-## 4. 命令行工具 fastapi-scaffold：新增业务模块、创建项目
+## 4. 命令行工具 fastapi-scaffold：增删业务模块、创建项目、更新工具
 
-> **AI 请读这一节。** 用户说“新增模块 / 资源 / CRUD 接口 / 数据表”时，**用 `fastapi-scaffold add-module` 生成**，
-> 不要手写它能生成的文件；生成之后再按业务修改。
+> **AI 请读这一节。** 用户说“新增模块 / 资源 / CRUD 接口 / 数据表”时，**用 `fastapi-scaffold add` 生成**，
+> 不要手写它能生成的文件；生成之后再按业务修改。用户要删掉一个用 `add` 加的模块时，**用 `fastapi-scaffold remove`**（见 4.5）。
+>
+> 只输入 `fastapi-scaffold` 会列出全部命令；只输入 `fastapi-scaffold add` 这类命令名会列出它的参数和示例。
 
 ### 4.1 新增业务模块（最常用）
 
 在**项目根目录**执行，AI 按下面的顺序做：
 
-1. **确认工具已安装**：`fastapi-scaffold --version`。没有则按 4.5 安装（先征得用户同意）。
+1. **确认工具已安装**：`fastapi-scaffold --version`。没有则按 4.6 安装（先征得用户同意）。
 2. **确定参数**（用户没说的自己决定，不要反复追问）：
 
    | 参数 | 说明 |
@@ -150,9 +152,9 @@ RequestContextMiddleware   生成/透传 X-Request-ID，访问日志，未捕获
 3. **执行**（不确定时先加 `--dry-run` 预览一次）：
 
    ```bash
-   fastapi-scaffold add-module orders --label 订单
-   fastapi-scaffold add-module line_items --singular line_item
-   fastapi-scaffold add-module orders --dry-run
+   fastapi-scaffold add orders --label 订单
+   fastapi-scaffold add line_items --singular line_item
+   fastapi-scaffold add orders --dry-run
    ```
 
    **看输出里的单数名**，不对就用 `--singular` 重来。
@@ -188,10 +190,40 @@ RequestContextMiddleware   生成/透传 X-Request-ID，访问日志，未捕获
 ### 4.4 约定与限制
 
 - 注册依赖源码里的 `# [scaffold:xxx]` 锚点注释（`repositories.py`、`unit_of_work.py`、`dependencies.py`、`router.py`），**不要删除**；缺失时命令报错且**不会写入任何文件**
+- 旧版本的命令名 `add-module` 已改为 `add`，不再支持旧名
 - 同名模块已存在、当前目录不是脚手架项目、锚点缺失时命令直接失败，**不会覆盖**任何已有文件；遇到时先问用户，不要手动绕过
 - 不要为了“方便”跳过分层：路由里不直接用 Session，业务层不 import infra（见第 1 节）
 
-### 4.5 安装或升级命令行工具
+### 4.5 删除业务模块：remove
+
+`remove` 只用来删除 `add` 生成的模块，与 `add` 完全对称：删除那 7 个模块文件，并从 5 个已有文件中撤销注册。
+刚 `add` 完、还没执行过迁移时，`remove --purge-migration` 会让项目**逐字节恢复原样**。
+
+AI 按下面的顺序做（删除不可逆，**必须先让用户确认**）：
+
+1. 先预览：`fastapi-scaffold remove orders --dry-run`，把输出里“将删除文件 / 将撤销注册 / 没找到”的列表给用户看。
+   标着“未提交到 git，删除后无法找回”的文件要特别提醒。
+2. 用户同意后执行：`fastapi-scaffold remove orders --yes`（AI 的终端是非交互环境，不加 `--yes` 会直接报错，不会删除任何东西）。
+3. 处理迁移（二选一）：
+   - **模块已经部署过 / 迁移已在任何数据库执行过**：不加 `--purge-migration`。建表迁移会保留（历史迁移不能删），
+     然后执行 `uv run alembic revision --autogenerate -m "drop orders"` 生成删表迁移并人工检查（需要连接已升级到最新的数据库）。
+     在此之前 `alembic check` 会提示模型与迁移不一致，这是预期的
+   - **刚 `add`、迁移从未在任何地方执行过**：加 `--purge-migration` 连建表迁移一起删。只有它是当前 alembic head 时才允许，否则命令拒绝执行
+4. 验证：`uv run ruff check . && uv run pytest`。
+
+| 参数 | 说明 |
+|------|------|
+| `<模块名>` | 与 `add` 时相同，如 `orders` |
+| `--singular` | 单数形式，默认从模块代码中读取，通常不用填 |
+| `--dry-run` | 只列出将要删除和修改的内容，不写文件 |
+| `-y` / `--yes` | 不询问直接执行（非交互环境必须加） |
+| `--purge-migration` | 连同建表迁移一起删除（见上面第 3 步） |
+| `--no-format` | 不调用 ruff 整理格式 |
+
+- 注册内容被手动改过时，`remove` 找不到的部分会列为“将跳过”而不报错；执行后请检查这些文件
+- 不能删除内置的 `auth` / `users`；模块不存在时命令报错且不改动任何文件
+
+### 4.6 安装、更新命令行工具
 
 `fastapi-scaffold --version` 报找不到命令时，**先征得用户同意**（会往系统可执行目录写入文件，macOS / Linux 可能要输入 sudo 密码），再执行一键安装；不要用 `pip install` / `npm install`：
 
@@ -217,9 +249,9 @@ powershell -ExecutionPolicy ByPass -c "[Environment]::SetEnvironmentVariable('FA
 
 - 需要输入 sudo 密码时 AI 无法代替用户输入，请让用户在**自己的终端**里执行
 - Windows 装完提示找不到命令时，让用户重开一个终端。macOS / Linux 装到 `/usr/local/bin`，Windows 装到 `%LOCALAPPDATA%\Microsoft\WindowsApps`，都已在 PATH 中
-- 升级：重新执行同一条命令即可
+- **更新**：`fastapi-scaffold update`（下载新版本、校验 SHA-256 后替换自身）；GitHub 慢时用 `fastapi-scaffold update --mirror`，只检查不下载用 `--check`。macOS / Linux 装在 `/usr/local/bin` 时需要 `sudo fastapi-scaffold update`。也可以重新执行上面的安装命令
 
-### 4.6 创建新项目（在项目目录之外执行）
+### 4.7 创建新项目（在项目目录之外执行）
 
 ```bash
 fastapi-scaffold new ./order-service --title "订单服务" --port 18090
@@ -237,18 +269,22 @@ fastapi-scaffold new ./order-service --title "订单服务" --port 18090
 会复制模板、替换项目名和端口、生成带**随机密钥**的 `.env`（不要打印、不要提交）、执行 `uv lock`、`git init`。
 然后 `cd` 进去执行 `uv sync`、`docker compose up -d postgres redis`（没有 Docker 时在 `.env` 加 `REDIS__ENABLED=false`）、`uv run alembic upgrade head`、`uv run python -m src.main`。
 
-### 4.7 常见报错
+### 4.8 常见报错
 
 | 报错 | 处理 |
 |------|------|
 | 无法推断单数形式 | 加 `--singular xxx` |
 | 不是 fastapi-scaffold 生成的项目 | `cd` 到项目根目录（有 `src/main.py` 和 `alembic/`）再执行 |
-| 找不到注册锚点 | 恢复被删除的 `# [scaffold:xxx]` 注释，或按 4.8 手动注册 |
+| 找不到注册锚点 | 恢复被删除的 `# [scaffold:xxx]` 注释，或按 4.9 手动注册 |
 | 模块已存在，文件冲突 | 换模块名；不要覆盖 |
 | 未能运行 ruff | 先 `uv sync`，再 `uv run ruff check --fix . && uv run ruff format .` |
 | 目录非空（`new`） | 换目录，或经用户同意后加 `--force` |
+| 非交互环境请加 --yes（`remove`） | 先 `--dry-run` 给用户确认，再加 `--yes` |
+| 不是当前 alembic head（`remove --purge-migration`） | 之后有迁移依赖它，去掉 `--purge-migration`，另写删表迁移 |
+| 没有权限写入（`update`） | macOS / Linux 用 `sudo fastapi-scaffold update`；Windows 先关闭其它正在运行的 fastapi-scaffold |
+| 下载失败（`update` / 安装） | GitHub 访问不稳定，加 `--mirror` 或改用加速源安装命令 |
 
-### 4.8 没有命令行工具时手动完成（`orders` 为例，照抄 `items` 样板）
+### 4.9 没有命令行工具时手动完成（`orders` 为例，照抄 `items` 样板）
 
 | 步骤 | 文件 | 内容 |
 |-----|------|------|
@@ -375,7 +411,8 @@ uv sync                                  # 安装依赖（含 dev 组）
 uv run pre-commit install                # 安装提交钩子
 docker compose up -d postgres redis      # 本地依赖（或 .env 设 REDIS__ENABLED=false 不用 Redis）
 uv run alembic upgrade head              # 迁移
-fastapi-scaffold add-module orders --label 订单   # 新增业务模块（见第 4 节）
+fastapi-scaffold add orders --label 订单          # 新增业务模块（见第 4 节）
+fastapi-scaffold remove orders --dry-run         # 预览删除模块（见 4.5）
 uv run python -m src.main                # 启动（配置见 config.toml [server]）
 uv run fastapi dev                       # 或使用 FastAPI CLI 热重载
 uv run arq src.infra.tasks.worker.WorkerSettings   # 本地启动任务 worker

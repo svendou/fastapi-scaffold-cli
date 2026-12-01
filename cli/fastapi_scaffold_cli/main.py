@@ -1,4 +1,4 @@
-"""命令行入口：fastapi-scaffold new <目录> [选项]"""
+"""命令行入口：fastapi-scaffold <命令> [参数]。不带任何参数时列出全部命令。"""
 
 import argparse
 import sys
@@ -12,23 +12,108 @@ from fastapi_scaffold_cli.generator import (
     generate,
 )
 from fastapi_scaffold_cli.module_generator import add_module, build_names
+from fastapi_scaffold_cli.module_remover import apply_removal, plan_removal
+from fastapi_scaffold_cli.updater import cleanup_old_executable, self_update
+
+OVERVIEW = f"""fastapi-scaffold {__version__} — FastAPI 大型项目脚手架
+
+用法：fastapi-scaffold <命令> [参数]
+
+命令：
+  new <目录>        创建新项目
+  add <模块名>      在当前项目新增业务模块（实体 / DTO / 用例 / ORM / 仓储 / 路由 / 迁移 / 测试）
+  remove <模块名>   从当前项目删除业务模块，并撤销它的注册
+  update            把 fastapi-scaffold 更新到最新版本
+  info              显示版本与内置模板位置
+
+示例：
+  fastapi-scaffold new ./order-service
+  cd order-service
+  fastapi-scaffold add orders --label 订单
+  fastapi-scaffold remove orders --dry-run
+  fastapi-scaffold update
+
+查看某个命令的全部参数：fastapi-scaffold <命令> --help
+"""
 
 
 def _default_title(name: str) -> str:
     return " ".join(part.capitalize() for part in name.split("-"))
 
 
-def build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(
-        prog="fastapi-scaffold",
-        description="生成 FastAPI 大型项目（分层架构 / PostgreSQL / Redis / ARQ / JWT / Docker 部署）",
+_EXAMPLES = {
+    "new": """示例：
+  fastapi-scaffold new ./order-service
+  fastapi-scaffold new ./order-service --title "订单服务" --port 18090""",
+    "add": """示例（在项目根目录执行）：
+  fastapi-scaffold add orders --label 订单
+  fastapi-scaffold add line_items --singular line_item
+  fastapi-scaffold add orders --dry-run            # 只预览，不写文件""",
+    "remove": """示例（在项目根目录执行）：
+  fastapi-scaffold remove orders --dry-run         # 先预览要删除和修改的内容
+  fastapi-scaffold remove orders                   # 确认后删除，迁移保留
+  fastapi-scaffold remove orders --purge-migration # 刚 add、还没执行过迁移时，连迁移一起删""",
+    "update": """示例：
+  fastapi-scaffold update                # 更新到最新版
+  fastapi-scaffold update --check        # 只检查
+  fastapi-scaffold update --mirror       # GitHub 访问慢时使用加速源
+  fastapi-scaffold update --to 0.2.0     # 安装指定版本""",
+}
+# 必须带位置参数的命令：不带参数运行时显示该命令的帮助，而不是报错
+_NEEDS_ARGUMENT = frozenset({"new", "add", "remove"})
+
+
+class _Formatter(argparse.RawDescriptionHelpFormatter):
+    """保留示例的换行，并把 usage: 换成中文。"""
+
+    def add_usage(self, usage, actions, groups, prefix=None):
+        # argparse 拼子命令的程序名时会传入空字符串前缀，只有 None 才替换
+        super().add_usage(
+            usage, actions, groups, "用法：" if prefix is None else prefix
+        )
+
+
+def _localize(parser: argparse.ArgumentParser) -> argparse.ArgumentParser:
+    """把 argparse 自带的英文标题换成中文，并加上中文的 -h 说明。"""
+    parser._positionals.title = "参数"
+    parser._optionals.title = "选项"
+    parser.add_argument("-h", "--help", action="help", help="显示帮助")
+    return parser
+
+
+def build_parser() -> tuple[
+    argparse.ArgumentParser, dict[str, argparse.ArgumentParser]
+]:
+    parser = _localize(
+        argparse.ArgumentParser(
+            prog="fastapi-scaffold",
+            description="生成 FastAPI 大型项目（分层架构 / PostgreSQL / Redis / ARQ / JWT / Docker 部署）",
+            add_help=False,
+            formatter_class=_Formatter,
+        )
     )
     parser.add_argument(
-        "-V", "--version", action="version", version=f"%(prog)s {__version__}"
+        "-V",
+        "--version",
+        action="version",
+        version=f"%(prog)s {__version__}",
+        help="显示版本号",
     )
-    sub = parser.add_subparsers(dest="command", required=True)
+    sub = parser.add_subparsers(dest="command", metavar="<命令>", title="命令")
 
-    new = sub.add_parser("new", help="创建新项目")
+    def command(name: str, summary: str) -> argparse.ArgumentParser:
+        return _localize(
+            sub.add_parser(
+                name,
+                help=summary,
+                description=summary,
+                epilog=_EXAMPLES.get(name),
+                formatter_class=_Formatter,
+                add_help=False,
+            )
+        )
+
+    new = command("new", "创建新项目")
     new.add_argument("target", type=Path, help="项目目录，如 ./order-service")
     new.add_argument("--name", help="项目名（小写+连字符），默认取目录名")
     new.add_argument("--title", help="展示名称，默认由项目名生成")
@@ -37,9 +122,8 @@ def build_parser() -> argparse.ArgumentParser:
     new.add_argument("--no-git", action="store_true", help="不初始化 git 仓库")
     new.add_argument("--no-lock", action="store_true", help="不执行 uv lock")
 
-    add = sub.add_parser(
-        "add-module",
-        help="在已有项目中生成业务模块（实体/DTO/用例/ORM/仓储/路由/迁移/测试）并自动注册",
+    add = command(
+        "add", "新增业务模块（实体/DTO/用例/ORM/仓储/路由/迁移/测试）并自动注册"
     )
     add.add_argument("name", help="模块名（复数、小写下划线），如 orders、line_items")
     add.add_argument(
@@ -56,11 +140,86 @@ def build_parser() -> argparse.ArgumentParser:
     )
     add.add_argument("--no-format", action="store_true", help="不调用 ruff 整理格式")
 
-    sub.add_parser("info", help="显示版本与内置模板位置")
-    return parser
+    remove = command("remove", "删除 add 生成的业务模块，并撤销它在已有文件中的注册")
+    remove.add_argument("name", help="模块名（与 add 时相同），如 orders")
+    remove.add_argument(
+        "--singular", help="单数形式，默认从模块代码中读取（读不到时按英文规则推断）"
+    )
+    remove.add_argument(
+        "--path", type=Path, default=Path.cwd(), help="项目目录，默认当前目录"
+    )
+    remove.add_argument(
+        "--purge-migration",
+        action="store_true",
+        help="连同建表迁移一起删除（仅当它是最新迁移、且从未在任何环境执行过时使用）",
+    )
+    remove.add_argument(
+        "--dry-run", action="store_true", help="只列出将要删除和修改的内容，不写文件"
+    )
+    remove.add_argument(
+        "-y", "--yes", action="store_true", help="不询问直接执行（非交互环境必须加）"
+    )
+    remove.add_argument("--no-format", action="store_true", help="不调用 ruff 整理格式")
+
+    update = command("update", "把 fastapi-scaffold 更新到最新版本")
+    update.add_argument(
+        "--check", action="store_true", help="只检查是否有新版本，不下载"
+    )
+    update.add_argument(
+        "--to", metavar="VERSION", help="安装指定版本，如 0.2.0（可降级）"
+    )
+    update.add_argument(
+        "--mirror",
+        nargs="?",
+        const="1",
+        metavar="URL",
+        help="使用加速源下载（默认 gh-proxy.com，也可指定地址），失败时回退直连",
+    )
+    update.add_argument("--force", action="store_true", help="即使版本相同也重新安装")
+
+    info = command("info", "显示版本与内置模板位置")
+    return parser, {
+        "new": new,
+        "add": add,
+        "remove": remove,
+        "update": update,
+        "info": info,
+    }
 
 
-def _run_add_module(args: argparse.Namespace) -> int:
+def _run_new(args: argparse.Namespace) -> int:
+    target = args.target.resolve()
+    name = args.name or target.name.lower().replace("_", "-")
+    if not 1 <= args.port <= 65535:
+        raise GenerateError("端口必须在 1-65535 之间")
+    notes = generate(
+        ProjectOptions(
+            target=target,
+            name=name,
+            title=args.title or _default_title(name),
+            port=args.port,
+            force=args.force,
+            git=not args.no_git,
+            lock=not args.no_lock,
+        )
+    )
+    print(f"✔ 项目 {name} 已创建：{target}")
+    for note in notes:
+        print(f"  - {note}")
+    print(
+        "\n下一步：\n"
+        f"  cd {target}\n"
+        "  uv sync\n"
+        "  docker compose up -d postgres redis\n"
+        "  uv run alembic upgrade head\n"
+        "  uv run python -m src.main\n"
+        "  fastapi-scaffold add orders --label 订单   # 新增业务模块\n"
+        "\n开发规范见 AGENTS.md（AI 编码助手会自动读取）"
+    )
+    return 0
+
+
+def _run_add(args: argparse.Namespace) -> int:
     names = build_names(args.name, args.singular, args.label)
     result = add_module(
         args.path.resolve(), names, dry_run=args.dry_run, fmt=not args.no_format
@@ -87,52 +246,98 @@ def _run_add_module(args: argparse.Namespace) -> int:
     return 0
 
 
+def _run_remove(args: argparse.Namespace) -> int:
+    plan = plan_removal(
+        args.path.resolve(),
+        args.name,
+        singular=args.singular,
+        purge_migration=args.purge_migration,
+    )
+    names = plan.names
+    print(f"模块 {names.plural}（实体 {names.pascal}，单数 {names.singular}）")
+    print("\n  将删除文件：")
+    for rel in plan.delete:
+        flag = "  ← 未提交到 git，删除后无法找回" if rel in plan.uncommitted else ""
+        print(f"    - {rel}{flag}")
+    print("  将撤销注册：")
+    for item in plan.unregistered:
+        print(f"    ~ {item}")
+    if plan.not_found:
+        print("  没找到、将跳过（可能已手动修改过）：")
+        for item in plan.not_found:
+            print(f"    ? {item}")
+    if plan.migration and not plan.purge_migration:
+        print(f"  保留迁移：{plan.migration}（删除后需另写删表迁移，见执行后的提示）")
+
+    if args.dry_run:
+        print("\n  dry-run：未写入任何文件")
+        return 0
+    if not args.yes:
+        if not sys.stdin.isatty():
+            raise GenerateError(
+                "非交互环境请加 --yes 确认删除（建议先用 --dry-run 查看）"
+            )
+        answer = input("\n确认删除？[y/N] ").strip().lower()
+        if answer not in {"y", "yes"}:
+            print("已取消，未做任何改动")
+            return 1
+
+    notes = apply_removal(plan, fmt=not args.no_format)
+    print(f"\n✔ 模块 {names.plural} 已删除")
+    for note in notes:
+        print(f"  - {note}")
+    print("\n下一步：uv run ruff check . && uv run pytest")
+    return 0
+
+
+def _run_update(args: argparse.Namespace) -> int:
+    exe = Path(sys.executable) if getattr(sys, "frozen", False) else None
+    if not args.check:
+        print("正在检查新版本 ...")
+    result = self_update(
+        exe=exe,
+        to=args.to,
+        mirror=args.mirror,
+        check_only=args.check,
+        force=args.force,
+    )
+    print(("✔ " if result.updated else "") + result.message)
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     # Windows 旧控制台默认 GBK，统一输出 UTF-8 避免中文乱码/报错
     for stream in (sys.stdout, sys.stderr):
         if hasattr(stream, "reconfigure"):
             stream.reconfigure(encoding="utf-8", errors="replace")
+    cleanup_old_executable()
 
-    args = build_parser().parse_args(argv)
+    argv = sys.argv[1:] if argv is None else argv
+    parser, commands = build_parser()
+    if len(argv) == 1 and argv[0] in _NEEDS_ARGUMENT:
+        commands[argv[0]].print_help()
+        return 0
+    args = parser.parse_args(argv)
+    handlers = {
+        "new": _run_new,
+        "add": _run_add,
+        "remove": _run_remove,
+        "update": _run_update,
+    }
     try:
+        if args.command is None:
+            print(OVERVIEW, end="")
+            return 0
         if args.command == "info":
             print(f"fastapi-scaffold {__version__}\n模板目录：{find_template_dir()}")
             return 0
-        if args.command == "add-module":
-            return _run_add_module(args)
-
-        target = args.target.resolve()
-        name = args.name or target.name.lower().replace("_", "-")
-        if not 1 <= args.port <= 65535:
-            raise GenerateError("端口必须在 1-65535 之间")
-        notes = generate(
-            ProjectOptions(
-                target=target,
-                name=name,
-                title=args.title or _default_title(name),
-                port=args.port,
-                force=args.force,
-                git=not args.no_git,
-                lock=not args.no_lock,
-            )
-        )
+        return handlers[args.command](args)
     except GenerateError as exc:
         print(f"错误：{exc}", file=sys.stderr)
         return 1
-
-    print(f"✔ 项目 {name} 已创建：{target}")
-    for note in notes:
-        print(f"  - {note}")
-    print(
-        "\n下一步：\n"
-        f"  cd {target}\n"
-        "  uv sync\n"
-        "  docker compose up -d postgres redis\n"
-        "  uv run alembic upgrade head\n"
-        "  uv run python -m src.main\n"
-        "\n开发规范见 AGENTS.md（AI 编码助手会自动读取）"
-    )
-    return 0
+    except KeyboardInterrupt:
+        print("\n已取消", file=sys.stderr)
+        return 130
 
 
 if __name__ == "__main__":
