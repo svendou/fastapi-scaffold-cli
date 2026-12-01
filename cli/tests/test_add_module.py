@@ -254,7 +254,10 @@ def test_db_add_moves_old_ports_and_preserves_imports(project: Path) -> None:
     old_text = old.read_text(encoding="utf-8")
     entry.unlink()
     entry.parent.rmdir()
-    (entry.parent.parent / "marker.py").write_text("Marker = int\n", encoding="utf-8")
+    ports = old.parent
+    # CLI 测试环境不安装生成项目的依赖。隔离仓储端口，避免导入 LLM 端口及 Pydantic。
+    (ports / "__init__.py").write_text('"""测试项目的端口。"""\n', encoding="utf-8")
+    (ports / "marker.py").write_text("Marker = int\n", encoding="utf-8")
     names = build_names("orders", None, None)
     before = _snapshot(project)
     plan = add_module(project, names, dry_run=True)
