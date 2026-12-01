@@ -411,9 +411,7 @@ def _run_skills(args: argparse.Namespace) -> int:
             else "本地副本已是最新"
         )
         return int(pending)
-    elif any(r.written for r in results):
-        print("请对照更新后的文件检查 AGENTS.md 第 6、7 节的摘编是否需要同步")
-    else:
+    if not any(item.written for item in results):
         print("本地副本已是最新")
     return 0
 

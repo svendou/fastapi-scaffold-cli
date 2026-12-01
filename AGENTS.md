@@ -1,20 +1,18 @@
 # AGENTS.md — 项目开发规范
 
-> 给 AI 编码助手（Claude Code / Cursor / Codex / Copilot / Windsurf 等）和开发者的唯一规范文件。
-> 修改代码前先读完本文件；README.md 归业务所有，可随意改写，规范只维护在这里。
+> 开发者和 AI 编码助手先阅读本文件，再按任务查阅链接的通用规范。
+> 项目专用规则维护在这里，README.md 用于业务说明。
 
 ---
 
 ## 0. 规范来源
 
-第 6、7 节摘编自以下上游 skill，原文以链接为准：
+第 6、7 节链接到项目随附的规范。上游来源如下：
 
 | 来源 | 原始链接 |
 |------|---------|
 | FastAPI 官方 SKILL | https://github.com/fastapi/fastapi/blob/master/fastapi/.agents/skills/fastapi/SKILL.md |
 | Python Patterns SKILL | https://github.com/affaan-m/ECC/blob/main/skills/python-patterns/SKILL.md |
-
-生成项目内置 [FastAPI 规范](skills/fastapi.md) 和 [Python Patterns 规范](skills/python-patterns.md)，可离线查阅。
 
 与上游的有意偏离：官方 skill 推荐 SQLModel，本项目使用 **SQLAlchemy 2.0**。原因是大型项目需要 ORM 模型、领域实体、DTO 三者解耦，SQLModel 把它们合成一个类，不利于分层。
 
@@ -158,8 +156,14 @@ RequestContextMiddleware   生成/透传 X-Request-ID，访问日志，未捕获
 ### 4.3 生成之后必须做（AI 的工作）
 
 1. 按需实现 DTO、用例、端口、适配器和测试，并装配依赖。按接口场景实现登录、权限和其他业务规则。
-2. 为新增接口写准确的 `summary` / `description`，按需补充 DTO 字段的 `Field(description=...)`，并运行 OpenAPI 文档测试。
+2. 为新增接口补齐 OpenAPI 文档（见下方约定）。
 3. 数据库模块按需实现领域实体、ORM 模型、仓储和 UnitOfWork 装配。定义并注册 ORM 模型后，执行 `uv run alembic revision --autogenerate -m "..."`，再人工检查迁移（见第 9 节）。
+
+**项目的 OpenAPI 约定**
+
+- 在路由装饰器上分别写 `summary` 和 `description`。简述接口用途，并在描述中说明数据范围、相关业务规则和错误码。
+- 在 `APIRouter(tags=[...])` 上声明分组。含义不自明的 DTO 字段和路径、查询参数要补充 `description`。
+- 运行 `uv run pytest tests/test_openapi_docs.py`。测试检查每个纳入 OpenAPI 的接口有摘要、不同于摘要的描述和分组。
 
 ### 4.4 约定与限制
 
@@ -257,48 +261,15 @@ reply = await llm.chat(messages, model_name="gpt")
 
 ---
 
-## 6. FastAPI 规范（摘自官方 SKILL）
+## 6. FastAPI 规范
 
-1. **Annotated 声明一切参数与依赖**，并为依赖建立可复用别名：`SettingsDep = Annotated[Settings, Depends(get_settings)]`。
-2. **优先使用返回类型注解**（`-> ApiResponse[ItemOut]`），仅当返回值与公开 schema 不同时才用 `response_model`。
-3. **不用 `...`** 作为必填参数或模型字段的默认值。
-4. **不用 `RootModel`**，用 `Annotated[list[int], Field(min_length=1), Body()]`。
-5. **不用 `ORJSONResponse` / `UJSONResponse`**（已弃用），由返回类型交给 Pydantic 序列化。
-6. **路由级 prefix / tags / 共享依赖声明在 `APIRouter(...)` 上**，不写在 `include_router()`。
-7. **async 仅用于确定不阻塞的逻辑**；拿不准时用 `def`（自动进线程池）。
-8. **一个 HTTP 方法一个函数**。
-9. **请求体大小用 `max_body_size` 限制**（已在 `create_app` 按 `app.max_body_size` 配置）。
-10. 流式响应 / SSE 用 `response_class=EventSourceResponse` + `yield`。
-11. 可观测性优先使用 FastAPI 原生 OpenTelemetry（见 `.env` 中的 `OTEL_*`）。
-12. 启动可用 FastAPI CLI：`uv run fastapi dev`（入口见 `pyproject.toml` 的 `[tool.fastapi]`）。
-13. **每个接口必须写 `summary` 和 `description`**（本项目约定，`tests/test_openapi_docs.py` 强制检查，漏写测试失败）：
-    - `summary`：一句短语，列表里一眼看懂，如“分页查询订单”
-    - `description`：写在装饰器的 `description=` 参数里（不要依赖 docstring），说明做什么、数据范围、非显而易见的规则（权限、幂等）和会返回的业务错误码；**不能和 `summary` 一样**
-    - `tags` 声明在 `APIRouter(tags=[...])` 上
-    - 含义不自明的请求/响应字段用 `Field(description="...")`，路径与查询参数用 `Path/Query(description=...)`
-
-    ```python
-    @router.post(
-        "/keyword-search-volume",
-        summary="查询关键词搜索量",
-        description=(
-            "按关键词查询月度搜索量与搜索排名，并返回前三个商品。"
-            "关键词为空返回 422；上游服务不可用返回 502。"
-        ),
-    )
-    ```
+编写或修改 FastAPI 接口前，先阅读项目内的 [FastAPI 规范](skills/fastapi.md)。分层与 OpenAPI 文档按第 1 节和 4.3 执行。
 
 ---
 
-## 7. Python 规范（摘自 Python Patterns SKILL）
+## 7. Python 规范
 
-- 类型注解必写，使用 3.11+ 语法：`list[str]`、`str | None`，不用 `List` / `Optional`
-- 捕获具体异常并 `raise ... from exc`，禁止裸 `except:` 和静默吞异常
-- `is None` 判空、`isinstance()` 判类型
-- 禁止可变默认参数（`def f(items=[])`）、禁止 `from x import *`
-- f-string 格式化（日志除外，见第 5 节），`pathlib.Path` 处理路径
-- 资源用 `with` / `async with` 管理；大数据量用生成器
-- 数据容器优先 `dataclass(slots=True)`（领域实体）或 Pydantic（DTO）
+编写或审查 Python 代码前，先阅读项目内的 [Python Patterns 规范](skills/python-patterns.md)。
 
 ---
 

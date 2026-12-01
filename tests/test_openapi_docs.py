@@ -1,4 +1,4 @@
-"""接口文档规范：每个接口必须写 summary 和 description，并归属到 tags（见 AGENTS.md 第 6 节）。
+"""接口文档规范：每个接口必须写 summary 和 description，并归属到 tags（见 AGENTS.md 第 4.3 节）。
 
 新增接口忘记写文档时，这个测试会列出所有不合规的接口。
 """
