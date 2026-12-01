@@ -50,7 +50,9 @@ jobs:
           # --add-data 的分隔符：Windows 用 ;  其他系统用 :
           sep=":"
           if [[ "$RUNNER_OS" == "Windows" ]]; then sep=";"; fi
-          uvx --from pyinstaller pyinstaller cli/entry.py \
+          # macOS 使用可复现的 uv 独立解释器，避免打包 runner 自带的 Python Framework。
+          if [[ "$RUNNER_OS" == "macOS" ]]; then export UV_MANAGED_PYTHON=1; fi
+          uvx --python 3.12 --from pyinstaller pyinstaller cli/entry.py \
             --onefile --clean --noconfirm \
             --name fastapi-scaffold \
             --paths cli \
@@ -65,6 +67,7 @@ jobs:
           test ! -e "$RUNNER_TEMP/smoke-api/.github"
           test -f "$RUNNER_TEMP/smoke-api/.env"
           test ! -e "$RUNNER_TEMP/smoke-api/.env.example"
+          test -f "$RUNNER_TEMP/smoke-api/uv.lock"
           # add / remove 依赖打包进可执行文件的 items 样板，需要实际跑一遍
           "$exe" add orders --path "$RUNNER_TEMP/smoke-api" --no-format
           test -f "$RUNNER_TEMP/smoke-api/src/api/routers/orders.py"
@@ -119,7 +122,8 @@ jobs:
         run: |
           uv run --project cli fastapi-scaffold new "$RUNNER_TEMP/e2e-api" --no-git
           cd "$RUNNER_TEMP/e2e-api"
-          uv sync
+          uv lock --check --offline
+          uv sync --locked
           uv run --project "$GITHUB_WORKSPACE/cli" fastapi-scaffold add orders --label 订单
           uv run --project "$GITHUB_WORKSPACE/cli" fastapi-scaffold add line_items --singular line_item
       - name: lint / 测试 / 迁移

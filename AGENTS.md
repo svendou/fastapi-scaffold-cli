@@ -150,7 +150,7 @@ RequestContextMiddleware   生成/透传 X-Request-ID，访问日志，未捕获
 | `--port 端口` | 服务端口，写进 `config.toml`、Dockerfile、compose | `18089` | 同一台机器跑多个服务、避免端口冲突时 |
 | `--force` | 目标目录不为空时仍然写入（同名文件会被覆盖） | 不覆盖，目录非空直接报错 | **只在用户明确同意覆盖时**使用 |
 | `--no-git` | 不执行 `git init` | 会初始化 git 并暂存全部文件（不提交） | 项目要放进已有仓库的子目录时 |
-| `--no-lock` | 不执行 `uv lock` | 会生成 `uv.lock` | 本机没装 uv 或离线时 |
+| `--no-lock` | 缺少内置锁文件时也不执行 `uv lock` | 有内置锁文件时直接使用，否则尝试 `uv lock` | 使用无锁文件的自定义模板且需要离线生成时 |
 
 **`add <模块名>`：新增业务模块**（在项目根目录执行）
 
@@ -315,9 +315,9 @@ fastapi-scaffold new ./order-service --title "订单服务" --port 18090
 | `--title` | 展示名称 | 由项目名生成 |
 | `--port` | 服务端口 | 18089 |
 | `--force` | 目录非空时仍然写入（需用户明确同意） | 否 |
-| `--no-git` / `--no-lock` | 不初始化 git / 不执行 `uv lock` | |
+| `--no-git` / `--no-lock` | 不初始化 git / 缺少内置锁文件时也不执行 `uv lock` | |
 
-会复制模板、替换项目名和端口、生成 `.env`（按需填写密钥，不要打印、不要提交）、执行 `uv lock`、`git init`。
+会复制模板、替换项目名和端口、生成 `.env`（按需填写密钥，不要打印、不要提交）、复制内置 `uv.lock` 并执行 `git init`。
 然后 `cd` 进去执行 `uv sync`、`uv run python -m src.main` 即可启动。数据库和 Redis 默认不使用，需要时按第 5 节“数据库与 Redis”配置连接地址。
 
 ### 4.8 常见报错

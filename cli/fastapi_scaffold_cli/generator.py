@@ -73,8 +73,15 @@ def _copy_template(template: Path, opts: ProjectOptions) -> int:
         except UnicodeDecodeError:
             dest.write_bytes(raw)  # 二进制文件原样复制
         else:
+            if relative == Path("uv.lock"):
+                # 锁文件只需要同步根包名，保留第三方包名、URL 和哈希。
+                text = text.replace(
+                    f'name = "{TEMPLATE_NAME}"\n', f'name = "{opts.name}"\n', 1
+                )
+            else:
+                text = _replace_tokens(text, opts)
             # newline="" 保留模板中的 LF，不让 Windows 改写成 CRLF
-            dest.write_text(_replace_tokens(text, opts), encoding="utf-8", newline="")
+            dest.write_text(text, encoding="utf-8", newline="")
         shutil.copymode(src, dest)
         count += 1
     return count
@@ -165,12 +172,13 @@ def generate(opts: ProjectOptions) -> list[str]:
     _write_readme(opts)
 
     notes = [f"已生成 {count + 1} 个文件（含 .env，按需填写）"]
-    uv = shutil.which("uv")
     if opts.lock:
-        if uv and run_command([uv, "lock"], opts.target):
+        if (template / "uv.lock").is_file():
+            notes.append("已使用内置 uv.lock")
+        elif (uv := shutil.which("uv")) and run_command([uv, "lock"], opts.target):
             notes.append("已执行 uv lock")
         else:
-            notes.append("未能执行 uv lock，请安装 uv 后在项目目录手动运行")
+            notes.append("未能生成 uv.lock，请在项目目录通过 uv sync 安装依赖")
     git = shutil.which("git")
     if opts.git and git and not (opts.target / ".git").exists():
         ok = run_command([git, "init", "-b", "main"], opts.target)

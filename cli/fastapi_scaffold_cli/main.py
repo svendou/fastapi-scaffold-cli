@@ -7,16 +7,6 @@ import tomllib
 from pathlib import Path
 
 from fastapi_scaffold_cli import __version__
-from fastapi_scaffold_cli.generator import (
-    GenerateError,
-    ProjectOptions,
-    find_template_dir,
-    generate,
-)
-from fastapi_scaffold_cli.module_generator import add_module, build_names
-from fastapi_scaffold_cli.module_remover import apply_removal, plan_removal
-from fastapi_scaffold_cli.skills import SKILLS, sync_skills
-from fastapi_scaffold_cli.updater import cleanup_old_executable, self_update
 
 OVERVIEW = f"""fastapi-scaffold {__version__} — FastAPI 大型项目脚手架
 
@@ -133,7 +123,9 @@ def build_parser() -> tuple[
     new.add_argument("--port", type=int, default=18089, help="服务端口，默认 18089")
     new.add_argument("--force", action="store_true", help="目标目录非空时仍然写入")
     new.add_argument("--no-git", action="store_true", help="不初始化 git 仓库")
-    new.add_argument("--no-lock", action="store_true", help="不执行 uv lock")
+    new.add_argument(
+        "--no-lock", action="store_true", help="缺少内置锁文件时也不执行 uv lock"
+    )
 
     add = command(
         "add", "新增业务模块（实体/DTO/用例/ORM/仓储/路由/迁移/测试）并自动注册"
@@ -261,6 +253,8 @@ def build_parser() -> tuple[
 
 
 def _run_new(args: argparse.Namespace) -> int:
+    from fastapi_scaffold_cli.generator import GenerateError, ProjectOptions, generate
+
     target = args.target.resolve()
     name = args.name or target.name.lower().replace("_", "-")
     if not 1 <= args.port <= 65535:
@@ -314,6 +308,8 @@ def database_enabled(project: Path) -> bool:
 
 
 def _run_add(args: argparse.Namespace) -> int:
+    from fastapi_scaffold_cli.module_generator import add_module, build_names
+
     names = build_names(args.name, args.singular, args.label)
     result = add_module(
         args.path.resolve(), names, dry_run=args.dry_run, fmt=not args.no_format
@@ -346,6 +342,9 @@ def _run_add(args: argparse.Namespace) -> int:
 
 
 def _run_remove(args: argparse.Namespace) -> int:
+    from fastapi_scaffold_cli.generator import GenerateError
+    from fastapi_scaffold_cli.module_remover import apply_removal, plan_removal
+
     plan = plan_removal(
         args.path.resolve(),
         args.name,
@@ -393,6 +392,8 @@ _SKILL_STATE = {"new": "新增", "changed": "有更新", "same": "已是最新"}
 
 
 def _run_skills(args: argparse.Namespace) -> int:
+    from fastapi_scaffold_cli.skills import SKILLS, sync_skills
+
     print("正在下载上游规范 ...")
     results = sync_skills(
         args.path, check_only=args.check, show_diff=args.diff, mirror=args.mirror
@@ -419,6 +420,8 @@ def _run_skills(args: argparse.Namespace) -> int:
 
 
 def _run_update(args: argparse.Namespace) -> int:
+    from fastapi_scaffold_cli.updater import self_update
+
     exe = Path(sys.executable) if getattr(sys, "frozen", False) else None
     if not args.check:
         print("正在检查新版本 ...")
@@ -438,7 +441,10 @@ def main(argv: list[str] | None = None) -> int:
     for stream in (sys.stdout, sys.stderr):
         if hasattr(stream, "reconfigure"):
             stream.reconfigure(encoding="utf-8", errors="replace")
-    cleanup_old_executable()
+    if os.name == "nt" and getattr(sys, "frozen", False):
+        from fastapi_scaffold_cli.updater import cleanup_old_executable
+
+        cleanup_old_executable()
 
     argv = sys.argv[1:] if argv is None else argv
     parser, commands = build_parser()
@@ -446,6 +452,13 @@ def main(argv: list[str] | None = None) -> int:
         commands[argv[0]].print_help()
         return 0
     args = parser.parse_args(argv)
+    if args.command is None:
+        print(OVERVIEW, end="")
+        return 0
+
+    # 版本与帮助无需加载模板生成器和联网相关模块。
+    from fastapi_scaffold_cli.generator import GenerateError, find_template_dir
+
     handlers = {
         "new": _run_new,
         "add": _run_add,
@@ -454,9 +467,6 @@ def main(argv: list[str] | None = None) -> int:
         "update": _run_update,
     }
     try:
-        if args.command is None:
-            print(OVERVIEW, end="")
-            return 0
         if args.command == "info":
             print(f"fastapi-scaffold {__version__}\n模板目录：{find_template_dir()}")
             return 0

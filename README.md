@@ -127,7 +127,8 @@ fastapi-scaffold new ./order-service --title "订单服务" --port 18090
 ```
 
 执行后会：复制模板 → 替换项目名/端口 → 生成按需填写的 `.env` → 写入业务 README →
-执行 `uv lock` → `git init`（已暂存，未提交）并把 `deploy.sh` 标记为可执行。
+复制内置的 `uv.lock` → `git init`（已暂存，未提交）并把 `deploy.sh` 标记为可执行。
+创建项目时可直接使用内置锁文件。首次安装依赖的 `uv sync` 仍可能需要联网。
 
 | 参数 | 说明 | 默认 |
 |------|------|------|
@@ -135,7 +136,7 @@ fastapi-scaffold new ./order-service --title "订单服务" --port 18090
 | `--title` | 展示名称 | 由项目名生成 |
 | `--port` | 服务端口 | `18089` |
 | `--force` | 目录非空时仍然写入 | 否 |
-| `--no-git` / `--no-lock` | 不初始化 git / 不执行 `uv lock` | |
+| `--no-git` / `--no-lock` | 不初始化 git / 缺少内置锁文件时也不执行 `uv lock` | |
 
 然后：
 

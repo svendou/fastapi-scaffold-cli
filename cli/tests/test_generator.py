@@ -1,6 +1,8 @@
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
+from fastapi_scaffold_cli import generator
 from fastapi_scaffold_cli.generator import GenerateError, ProjectOptions, generate
 from fastapi_scaffold_cli.main import main
 from fastapi_scaffold_cli.template_files import iter_template_files
@@ -59,6 +61,25 @@ def test_refuses_non_empty_dir(tmp_path: Path) -> None:
     with pytest.raises(GenerateError):
         generate(_opts(tmp_path))
     generate(_opts(tmp_path, force=True))
+
+
+def test_generate_reuses_bundled_lock_without_running_uv(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def unexpected_command(cmd: list[str], cwd: Path) -> bool:
+        pytest.fail(f"Unexpected command in {cwd}: {cmd}")
+
+    monkeypatch.setattr(generator.shutil, "which", lambda name: name)
+    monkeypatch.setattr(generator, "run_command", unexpected_command)
+    target = tmp_path / "order-service"
+    bundled_lock = (generator.find_template_dir() / "uv.lock").read_bytes()
+
+    notes = generate(replace(_opts(target), lock=True))
+
+    assert "已使用内置 uv.lock" in notes
+    assert (target / "uv.lock").read_bytes() == bundled_lock.replace(
+        b'name = "fastapi-app"\n', b'name = "order-service"\n', 1
+    )
 
 
 def test_only_env_example_can_be_bundled(tmp_path: Path) -> None:
