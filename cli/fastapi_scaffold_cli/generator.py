@@ -133,8 +133,8 @@ uv run python -m src.main
 项目骨架里没有任何业务模块（没有登录、用户、示例数据）。需要时在项目根目录用命令生成：
 
 ```bash
-fastapi-scaffold add amazon_trends         # 无数据库的 HTTP 查询模块
-fastapi-scaffold add --db orders --label 订单  # 数据库 CRUD 模块
+fastapi-scaffold add amazon_trends         # 无数据库模块骨架
+fastapi-scaffold add --db orders --label 订单  # 数据库模块骨架
 ```
 
 升级 CLI 后，运行 `fastapi-scaffold agents` 预览规范更新，运行 `fastapi-scaffold agents --write` 更新本项目的 `AGENTS.md`。

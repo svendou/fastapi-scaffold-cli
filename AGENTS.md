@@ -157,7 +157,7 @@ RequestContextMiddleware   生成/透传 X-Request-ID，访问日志，未捕获
 | 参数 | 作用 | 默认 | 什么时候用 |
 |------|------|------|-----------|
 | `<模块名>` | 小写字母、数字和下划线，如 `amazon_trends`、`orders`。用于接口路径和文件名，CRUD 模块也用它作表名 | 必填 | 每次都要 |
-| `--db` | 生成数据库 CRUD 模块与迁移 | 生成无数据库模块 | 业务需要本地数据持久化时 |
+| `--db` | 增加领域实体、ORM 和仓储文件 | 生成无数据库模块骨架 | 业务需要本地数据持久化时 |
 | `--label 中文名` | 模块的中文名称。用在接口文档分组、接口说明（“分页查询我的订单”）、错误提示（“订单不存在”）、字段说明和文件注释里 | 用英文单数名，文案会变成“order不存在” | **建议每次都写** |
 | `--singular 单数` | 单数形式，用于类名（`Order`、`OrderService`）和实体文件名（`order.py`） | 按英文规则从模块名推断：`orders→order`、`categories→category`、`addresses→address` | 推断不出时，无数据库模块沿用模块名，CRUD 模块要求显式指定。推断错误时可覆盖 |
 | `--path 目录` | 项目根目录（包含 `src/` 和 `alembic/` 的目录） | 当前目录 | 不在项目根目录执行时 |
@@ -173,7 +173,7 @@ RequestContextMiddleware   生成/透传 X-Request-ID，访问日志，未捕获
 | `--path 目录` | 项目根目录 | 当前目录 | 不在项目根目录执行时 |
 | `--dry-run` | 只预览：列出将要删除的文件、撤销的注册、找不到而跳过的部分，不改动任何内容 | 直接执行 | **删除前先预览**，并把结果给用户确认 |
 | `-y` / `--yes` | 不询问直接执行 | 列出改动后要求输入 `y` 确认 | 用户已确认后；**AI 的终端是非交互环境，必须加**，否则直接报错且不删除任何东西 |
-| `--purge-migration` | 连同建表迁移文件一起删除 | 保留建表迁移 | 只在模块刚 `add`、迁移从未在任何数据库执行过时；它必须是当前最新迁移，否则拒绝执行 |
+| `--purge-migration` | 连同建表迁移文件一起删除 | 保留建表迁移 | 只在旧版生成的建表迁移从未在任何数据库执行过时；它必须是当前最新迁移，否则拒绝执行 |
 | `--no-format` | 删除后不调用 ruff 整理被修改文件 | 会整理 | 一般不用 |
 
 **`update`：更新 fastapi-scaffold 自身**
@@ -199,7 +199,7 @@ RequestContextMiddleware   生成/透传 X-Request-ID，访问日志，未捕获
 
 1. **确认工具已安装**：`fastapi-scaffold --version`。没有则按 4.6 安装（先征得用户同意）。
 2. **确定参数**（每个参数的含义见 4.0；用户没说的自己决定，不要反复追问）：
-   - 默认生成无数据库模块。资源需要 ORM、仓储或建表时加 `--db`。
+   - 默认生成无数据库模块骨架。资源需要 ORM、仓储或建表时加 `--db`。
    - CRUD 模块名建议用复数，`--label` 用用户说的中文名。推断错时通过 `--singular` 指定。
 
 3. **执行**（不确定时先加 `--dry-run` 预览一次）：
@@ -212,37 +212,32 @@ RequestContextMiddleware   生成/透传 X-Request-ID，访问日志，未捕获
    ```
 
    **看输出里的单数名**，不对就用 `--singular` 重来。
-4. **按业务修改样板**（见 4.3）。
+4. **按各文件职责实现业务代码**（见 4.3）。
 5. **验证**：`uv run ruff check . && uv run pytest`，全部通过再交付（测试用临时 SQLite，不需要真实数据库）。
-   项目启用了数据库、且表结构由本项目管理时，再执行 `uv run alembic upgrade head` 建表（见第 9 节）。
+   数据库模块应先定义并注册 ORM 模型，再按第 9 节生成、检查和应用迁移。
 
 ### 4.2 命令做了什么
 
-`add amazon_trends` 生成路由、DTO、应用用例、查询端口、HTTP 适配器和 Mock 测试，并注册到 `src/api/router.py` 和 `src/api/dependencies.py`。适配器复用 `HttpClientDep`，未配置上游时返回 503 `FEATURE_DISABLED`。
+`add amazon_threads` 生成以下文件。
 
-`add --db orders` 生成 8 个文件（以 `orders` / `order` 为例）：
-
-| 文件 | 内容 |
+| 文件 | 职责 |
 |------|------|
-| `src/domain/entities/order.py` | 领域实体 |
-| `src/application/dto/orders.py` | `OrderCreate` / `OrderUpdate` / `OrderOut` |
-| `src/application/use_cases/orders.py` | `OrderService`：CRUD |
-| `src/infra/db/models/order.py` | ORM 模型 `OrderModel` |
-| `src/infra/repositories/orders.py` | `SqlOrderRepository`（ORM 与实体互转） |
-| `src/api/routers/orders.py` | 路由 `/api/v1/orders`（公开接口，不含登录校验，带 `summary` + `description`） |
-| `alembic/versions/日期_修订号_add_orders.py` | 建表迁移，接在当前 alembic head 之后 |
-| `tests/test_orders.py` | 样板测试（增删改查流程、分页、参数校验） |
+| `src/api/routers/amazon_threads.py` | 模块路由 |
+| `src/application/dto/amazon_threads.py` | 请求、响应与参数校验 |
+| `src/application/use_cases/amazon_threads.py` | 用例编排 |
+| `src/application/ports/amazon_threads.py` | 外部能力协议 |
+| `src/infra/adapters/amazon_threads.py` | 外部服务适配 |
+| `tests/test_amazon_threads.py` | 接口及业务测试 |
 
-并自动注册到 5 个已有文件：`src/api/router.py`（include 路由）、`src/application/ports/repositories.py`（仓储协议 + UnitOfWork 属性）、
-`src/infra/db/unit_of_work.py`、`src/api/dependencies.py`（`OrderServiceDep`）、`src/infra/db/models/__init__.py`。
-这些文件由命令行工具内置的 CRUD 样板（物品 `items`）渲染而来。**新项目的骨架里没有任何业务模块，也没有登录、用户、示例数据**，业务模块都靠 `add` 按需生成。
+`add --db orders` 保留路由、DTO、用例和测试文件，并生成领域实体 `src/domain/entities/order.py`、ORM 模型 `src/infra/db/models/order.py` 和仓储 `src/infra/repositories/orders.py`。
+
+每个文件顶部写明职责。仅路由文件初始化 `APIRouter(prefix="/amazon_threads", tags=["amazon_thread"])`，并自动注册到 `src/api/router.py`。新增接口时在模块路由里添加 HTTP 方法和路径。
 
 ### 4.3 生成之后必须做（AI 的工作）
 
-1. **按业务修改** DTO、用例和测试。无数据库模块在依赖装配中配置上游地址，并按实际协议修改 HTTP 适配器。CRUD 模块还需要修改实体、ORM 模型与仓储转换。
-2. 把路由的 `summary` / `description` 和 DTO 字段的 `Field(description=...)` 改成真实的业务说明（每个接口必须有，`tests/test_openapi_docs.py` 会检查，见第 6 节第 13 条）。
-3. CRUD 模块改了模型字段后，用 `uv run alembic revision --autogenerate -m "..."` **另起一个迁移**并人工检查；**不要手改已应用的迁移**（命令生成的建表迁移只对应样板字段）。
-4. 生成的接口是**公开的，没有登录校验**。登录、权限、缓存、限流、后台任务等脚手架不内置，按业务自行实现；不要为此删除 `add` 依赖的锚点注释。
+1. 按需实现 DTO、用例、端口、适配器和测试，并装配依赖。按接口场景实现登录、权限和其他业务规则。
+2. 为新增接口写准确的 `summary` / `description`，按需补充 DTO 字段的 `Field(description=...)`，并运行 OpenAPI 文档测试。
+3. 数据库模块按需实现领域实体、ORM 模型、仓储和 UnitOfWork 装配。定义并注册 ORM 模型后，执行 `uv run alembic revision --autogenerate -m "..."`，再人工检查迁移（见第 9 节）。
 
 ### 4.4 约定与限制
 
@@ -253,18 +248,18 @@ RequestContextMiddleware   生成/透传 X-Request-ID，访问日志，未捕获
 
 ### 4.5 删除业务模块：remove
 
-`remove` 支持两种模块，会自动识别并撤销对应注册。无数据库模块保留路由及端口中的 `# [scaffold:no-db-module:...]` 标记以供识别，无需处理迁移。CRUD 模块默认保留建表迁移。
+`remove` 支持两种模块，会自动识别并撤销对应注册。保留模块路由中的 `# [scaffold:module:...]` 标记以供识别。迁移相关选项适用于旧版脚手架生成的建表迁移。
 
 AI 按下面的顺序做（删除不可逆，**必须先让用户确认**）：
 
 1. 先预览：`fastapi-scaffold remove orders --dry-run`，把输出里“将删除文件 / 将撤销注册 / 没找到”的列表给用户看。
    标着“未提交到 git，删除后无法找回”的文件要特别提醒。
 2. 用户同意后执行：`fastapi-scaffold remove orders --yes`（AI 的终端是非交互环境，不加 `--yes` 会直接报错，不会删除任何东西）。
-3. 删除 CRUD 模块时处理迁移（二选一）：
+3. 删除带旧版脚手架建表迁移的模块时处理迁移（二选一）：
    - **模块已经部署过 / 迁移已在任何数据库执行过**：不加 `--purge-migration`。建表迁移会保留（历史迁移不能删），
      然后执行 `uv run alembic revision --autogenerate -m "drop orders"` 生成删表迁移并人工检查（需要连接已升级到最新的数据库）。
      在此之前 `alembic check` 会提示模型与迁移不一致，这是预期的
-   - **刚 `add`、迁移从未在任何地方执行过**：加 `--purge-migration` 连建表迁移一起删。只有它是当前 alembic head 时才允许，否则命令拒绝执行
+   - **旧版生成的迁移从未执行过**：加 `--purge-migration` 连建表迁移一起删。只有它是当前 alembic head 时才允许，否则命令拒绝执行
 4. 验证：`uv run ruff check . && uv run pytest`。
 
 | 参数 | 说明 |
@@ -514,7 +509,7 @@ uv sync                                  # 安装依赖（含 dev 组）
 uv run pre-commit install                # 安装提交钩子
 uv run alembic upgrade head              # 建表（仅启用数据库、且表结构由本项目管理时）
 fastapi-scaffold add amazon_trends              # 新增无数据库模块
-fastapi-scaffold add --db orders --label 订单    # 新增数据库 CRUD 模块
+fastapi-scaffold add --db orders --label 订单    # 新增数据库模块骨架
 fastapi-scaffold agents                         # 预览内置 AGENTS.md 更新
 fastapi-scaffold remove orders --dry-run         # 预览删除模块（见 4.5）
 uv run python -m src.main                # 启动（配置见 config.toml [server]）

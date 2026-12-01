@@ -43,8 +43,6 @@ default = true
 target-version = "py311"
 line-length = 88
 src = ["."]  # 项目根目录下的 src / tests 都是一方包
-# 脚手架仓库里的 add 样板（新项目里没有这个目录）：它们的路径不是项目根目录，由生成项目后的 lint 检查
-extend-exclude = ["scaffold_samples"]
 
 [tool.ruff.format]
 exclude = ["skills/*.md"]  # 保留上游规范原文，供 skills --check 逐份比对

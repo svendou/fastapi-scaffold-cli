@@ -3,7 +3,6 @@
 import argparse
 import os
 import sys
-import tomllib
 from pathlib import Path
 
 from fastapi_scaffold_cli import __version__
@@ -14,7 +13,7 @@ OVERVIEW = f"""fastapi-scaffold {__version__} — FastAPI 大型项目脚手架
 
 命令：
   new <目录>        创建新项目
-  add [--db] <模块名>  新增业务模块（默认无数据库，加 --db 生成 CRUD）
+  add [--db] <模块名>  新增业务模块骨架（加 --db 生成数据库层文件）
   remove <模块名>   从当前项目删除业务模块，并撤销它的注册
   skills            更新项目 skills/ 下的上游规范（FastAPI 官方 SKILL 等）
   agents            预览或更新项目 AGENTS.md
@@ -42,8 +41,8 @@ _EXAMPLES = {
   fastapi-scaffold new ./order-service
   fastapi-scaffold new ./order-service --title "订单服务" --port 18090""",
     "add": """示例（在项目根目录执行）：
-  fastapi-scaffold add amazon_trends                    # 无数据库模块，接口 /api/v1/amazon_trends
-  fastapi-scaffold add --db orders --label 订单         # CRUD 模块，表 orders
+  fastapi-scaffold add amazon_trends                    # 无数据库模块，路由前缀 /api/v1/amazon_trends
+  fastapi-scaffold add --db orders --label 订单         # 包含实体、ORM 和仓储的模块
   fastapi-scaffold add --db movies --singular movie      # 自动推断成 movy，手动指定
   fastapi-scaffold add amazon_trends --dry-run          # 只预览，不写文件
 
@@ -51,7 +50,7 @@ _EXAMPLES = {
     "remove": """示例（在项目根目录执行）：
   fastapi-scaffold remove orders --dry-run          # 先预览要删除和修改的内容
   fastapi-scaffold remove orders                    # 确认后删除，迁移保留
-  fastapi-scaffold remove orders --purge-migration  # 刚 add、还没执行过迁移时，连迁移一起删""",
+  fastapi-scaffold remove orders --purge-migration  # 旧版生成的建表迁移从未执行过时，连迁移一起删""",
     "skills": """示例（在项目根目录执行）：
   fastapi-scaffold skills                # 下载上游最新规范，覆盖 skills/ 下的本地副本
   fastapi-scaffold skills --check        # 只检查有没有更新，不写文件
@@ -132,13 +131,15 @@ def build_parser() -> tuple[
         "--no-lock", action="store_true", help="缺少内置锁文件时也不执行 uv lock"
     )
 
-    add = command("add", "新增业务模块（默认无数据库，加 --db 生成 CRUD）")
+    add = command("add", "新增业务模块骨架（加 --db 生成数据库层文件）")
     add.add_argument(
         "name",
         help="模块名，用小写字母、数字和下划线，如 amazon_trends、orders。"
         "它决定接口路径，使用 --db 时也作为表名",
     )
-    add.add_argument("--db", action="store_true", help="生成数据库 CRUD 模块及建表迁移")
+    add.add_argument(
+        "--db", action="store_true", help="生成含实体、ORM 和仓储的数据库模块骨架"
+    )
     add.add_argument(
         "--label",
         metavar="中文名",
@@ -187,7 +188,7 @@ def build_parser() -> tuple[
     remove.add_argument(
         "--purge-migration",
         action="store_true",
-        help="连同建表迁移一起删除。只在模块刚 add、迁移从未在任何数据库执行过时使用；"
+        help="连同建表迁移一起删除。仅适用于旧版生成的建表迁移，且从未在任何数据库执行过；"
         "默认保留迁移（已上线的表需另写删表迁移）",
     )
     remove.add_argument(
@@ -304,27 +305,6 @@ def _run_new(args: argparse.Namespace) -> int:
     return 0
 
 
-def database_enabled(project: Path) -> bool:
-    """按应用的配置优先级判断：环境变量 > .env > config.toml。读不出来时视为未启用。"""
-
-    def truthy(value: str) -> bool:
-        return value.strip().strip("\"'").lower() in {"1", "true", "yes", "on"}
-
-    if "DATABASE__ENABLED" in os.environ:
-        return truthy(os.environ["DATABASE__ENABLED"])
-    env_file = project / ".env"
-    if env_file.is_file():
-        for line in env_file.read_text(encoding="utf-8").splitlines():
-            key, sep, value = line.partition("=")
-            if sep and key.strip() == "DATABASE__ENABLED":
-                return truthy(value)
-    try:
-        config = tomllib.loads((project / "config.toml").read_text(encoding="utf-8"))
-    except (OSError, tomllib.TOMLDecodeError):
-        return False
-    return bool(config.get("database", {}).get("enabled", False))
-
-
 def _run_add(args: argparse.Namespace) -> int:
     from fastapi_scaffold_cli.module_generator import add_module, build_names
 
@@ -338,7 +318,7 @@ def _run_add(args: argparse.Namespace) -> int:
     )
     print(
         f"✔ 模块 {names.plural}（类名 {names.pascal}，单数 {names.singular}，"
-        f"{'数据库 CRUD' if args.db else '无数据库'}）"
+        f"{'数据库骨架' if args.db else '无数据库骨架'}）"
         + ("将生成：" if args.dry_run else "已生成：")
     )
     print("\n  新增文件：")
@@ -349,24 +329,10 @@ def _run_add(args: argparse.Namespace) -> int:
         print(f"    ~ {rel}")
     for note in result.notes:
         print(f"  - {note}")
-    if not args.dry_run and not args.db:
-        print(
-            f"\n接口：GET /api/v1/{names.plural}（公开接口，没有登录校验）。"
-            "请在服务依赖中配置上游地址，并按业务调整 HTTP 适配器。\n"
-            f"测试：uv run pytest tests/test_{names.plural}.py（使用模拟上游）"
-        )
-    if not args.dry_run and args.db:
-        print(
-            "\n下一步：\n"
-            "  uv run pytest   # 样板测试已一并生成（用临时 SQLite，不需要真实数据库）\n"
-            f"  接口：/api/v1/{names.plural}（公开接口，没有登录校验；字段按业务修改 DTO / 模型 / 迁移）"
-        )
-        if not database_enabled(args.path.resolve()):
-            print(
-                "\n注意：这个项目还没有启用数据库，该模块的接口会返回 503。\n"
-                "  需要时在 config.toml 的 [database] 中设置 enabled = true，并在 .env 中填写 DATABASE__URL；\n"
-                "  表结构由本项目管理时，再执行 uv run alembic upgrade head 建表"
-            )
+    if not args.dry_run:
+        print(f"\n路由前缀：/api/v1/{names.plural}，在模块路由文件中添加实际接口。")
+        if args.db:
+            print("定义并注册 ORM 模型后，再生成 Alembic 迁移。")
     return 0
 
 

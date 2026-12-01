@@ -64,16 +64,11 @@ def test_add_into_app_project_uses_src(app_project: Path) -> None:
 
     router = (app_project / "app/api/router.py").read_text(encoding="utf-8")
     assert "from app.api.routers import orders\n" in router
-    deps = (app_project / "app/api/dependencies.py").read_text(encoding="utf-8")
-    assert "from app.application.use_cases.orders import OrderService" in deps
-    # 新导入与已有的 app. 导入排在一起，而不是另起一组
-    lines = deps.splitlines()
-    idx = lines.index("from app.application.use_cases.orders import OrderService")
-    assert lines[idx - 1].startswith("from app.")
+    assert result.modified == ["app/api/router.py"]
 
 
 def test_add_then_remove_restores_app_project(app_project: Path) -> None:
     before = _snapshot(app_project)
     add_module(app_project, build_names("orders", None, None), fmt=False)
-    apply_removal(plan_removal(app_project, "orders", purge_migration=True), fmt=False)
+    apply_removal(plan_removal(app_project, "orders"), fmt=False)
     assert _snapshot(app_project) == before

@@ -30,7 +30,7 @@ def test_generate_project(tmp_path: Path) -> None:
     # 脚手架自身的文件不进入新项目
     assert not (target / "cli").exists()
     assert not (target / ".github").exists()
-    # add 用的样板随 CLI 打包，但不进入新项目；骨架里也没有 auth / items / users 业务模块
+    # 骨架里没有 auth / items / users 业务模块
     assert not (target / "scaffold_samples").exists()
     for rel in (
         "src/api/routers/auth.py",
@@ -85,9 +85,7 @@ def test_generate_reuses_bundled_lock_without_running_uv(
 def test_only_env_example_can_be_bundled(tmp_path: Path) -> None:
     for name in (".env", ".env.local", ".env.production", ".env.example"):
         (tmp_path / name).touch()
-    assert list(iter_template_files(tmp_path, bundle=True)) == [
-        tmp_path / ".env.example"
-    ]
+    assert list(iter_template_files(tmp_path)) == [tmp_path / ".env.example"]
 
 
 def test_invalid_name(tmp_path: Path) -> None:
@@ -160,19 +158,3 @@ def test_new_project_does_not_require_database(tmp_path: Path) -> None:
     assert "[database]\nenabled = false" in config
     compose = (target / "compose.yml").read_text(encoding="utf-8")
     assert "postgres" not in compose and "image: redis" not in compose
-
-
-def test_database_enabled_detection(tmp_path: Path, monkeypatch) -> None:
-    from fastapi_scaffold_cli.main import database_enabled
-
-    target = tmp_path / "svc"
-    generate(_opts(target))
-    monkeypatch.delenv("DATABASE__ENABLED", raising=False)
-    assert database_enabled(target) is False
-    env = target / ".env"
-    env.write_text(
-        env.read_text(encoding="utf-8") + "DATABASE__ENABLED=true\n", encoding="utf-8"
-    )
-    assert database_enabled(target) is True
-    monkeypatch.setenv("DATABASE__ENABLED", "false")
-    assert database_enabled(target) is False

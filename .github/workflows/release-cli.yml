@@ -68,11 +68,11 @@ jobs:
           test -f "$RUNNER_TEMP/smoke-api/.env"
           test ! -e "$RUNNER_TEMP/smoke-api/.env.example"
           test -f "$RUNNER_TEMP/smoke-api/uv.lock"
-          # add / remove 依赖打包进可执行文件的 items 样板，需要实际跑一遍
+          # 实测发布包能生成并清理两种模块骨架。
           "$exe" add --db orders --path "$RUNNER_TEMP/smoke-api" --no-format
           test -f "$RUNNER_TEMP/smoke-api/src/api/routers/orders.py"
           grep -q "orders.router" "$RUNNER_TEMP/smoke-api/src/api/router.py"
-          "$exe" remove orders --path "$RUNNER_TEMP/smoke-api" --yes --purge-migration --no-format
+          "$exe" remove orders --path "$RUNNER_TEMP/smoke-api" --yes --no-format
           test ! -e "$RUNNER_TEMP/smoke-api/src/api/routers/orders.py"
           ! grep -q "orders" "$RUNNER_TEMP/smoke-api/src/api/router.py"
           "$exe" add amazon_trends --path "$RUNNER_TEMP/smoke-api" --no-format
@@ -105,7 +105,7 @@ jobs:
           python - <<'EOF'
           import glob, sys, zipfile
           names = zipfile.ZipFile(glob.glob("out/*.whl")[0]).namelist()
-          need = ("template/src/main.py", "template/scaffold_samples/crud/protocol.py", "template/scaffold_samples/no_db/tests/test_items.py")
+          need = ("template/src/main.py", "template/AGENTS.md")
           missing = [n for n in need if not any(x.endswith(n) for x in names)]
           sys.exit(f"wheel 缺少文件: {missing}" if missing else 0)
           EOF

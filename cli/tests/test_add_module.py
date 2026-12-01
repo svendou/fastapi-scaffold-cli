@@ -1,5 +1,5 @@
+import ast
 import hashlib
-import re
 from pathlib import Path
 
 import pytest
@@ -70,93 +70,58 @@ def test_build_names_validation() -> None:
             build_names(bad, "x", None)
 
 
-def test_add_module_creates_and_registers(project: Path) -> None:
-    names = build_names("orders", None, "订单")
-    result = add_module(project, names, fmt=False)
-
-    assert result.created == sorted(
-        [
-            "src/domain/entities/order.py",
-            "src/application/dto/orders.py",
-            "src/application/use_cases/orders.py",
-            "src/infra/db/models/order.py",
-            "src/infra/repositories/orders.py",
-            "src/api/routers/orders.py",
-            "tests/test_orders.py",
-            next(c for c in result.created if c.endswith("_add_orders.py")),
-        ]
+@pytest.mark.parametrize("db", [False, True])
+def test_add_module_creates_and_registers(project: Path, db: bool) -> None:
+    before = _snapshot(project)
+    names = build_names("amazon_threads", None, None, db=db)
+    result = add_module(project, names, db=db, fmt=False)
+    created = {
+        "src/api/routers/amazon_threads.py",
+        "src/application/dto/amazon_threads.py",
+        "src/application/use_cases/amazon_threads.py",
+        "tests/test_amazon_threads.py",
+    }
+    created.update(
+        {
+            "src/domain/entities/amazon_thread.py",
+            "src/infra/db/models/amazon_thread.py",
+            "src/infra/repositories/amazon_threads.py",
+        }
+        if db
+        else {
+            "src/application/ports/amazon_threads.py",
+            "src/infra/adapters/amazon_threads.py",
+        }
     )
 
-    # 生成的每个 Python 文件语法正确，且不残留样板文案
+    assert set(result.created) == created
+    assert result.modified == ["src/api/router.py"]
+    after = _snapshot(project)
+    assert all(
+        after[key] == value
+        for key, value in before.items()
+        if key not in result.modified
+    )
     for rel in result.created:
-        content = _text(project, rel)
-        compile(content, rel, "exec")
-        assert "示例" not in content
-        assert "物品" not in content
-        assert "Item" not in content.replace("LineItem", "")
+        module = ast.parse(_text(project, rel))
+        assert ast.get_docstring(module)
+        expected = 3 if rel == "src/api/routers/amazon_threads.py" else 1
+        assert len(module.body) == expected
 
-    assert '__tablename__ = "orders"' in _text(project, "src/infra/db/models/order.py")
-    assert "订单" in _text(project, "src/api/routers/orders.py")
-
-    # 通用分页字段 items 不能被当成业务名替换
-    assert "items=[OrderOut" in _text(project, "src/application/use_cases/orders.py")
-    assert 'data["items"]' in _text(project, "tests/test_orders.py")
-
-    ports = _text(project, "src/application/ports/repositories.py")
-    assert "from src.domain.entities.order import Order" in ports
-    assert "class OrderRepository(Protocol):" in ports
-    assert "    orders: OrderRepository" in ports
-
-    assert "self.orders = SqlOrderRepository(session)" in _text(
-        project, "src/infra/db/unit_of_work.py"
-    )
-    deps = _text(project, "src/api/dependencies.py")
+    route = _text(project, "src/api/routers/amazon_threads.py")
     assert (
-        "OrderServiceDep = Annotated[OrderService, Depends(get_order_service)]" in deps
+        'router = APIRouter(prefix="/amazon_threads", tags=["amazon_thread"])' in route
     )
-    assert "from src.application.use_cases.orders import OrderService" in deps
-    assert "get_current_user" not in deps  # 骨架没有登录，生成的模块也不依赖登录
-
     router = _text(project, "src/api/router.py")
-    assert "from src.api.routers import orders\n" in router
-    assert "api_router.include_router(orders.router)" in router
-    assert router.index("orders.router") < router.index(ANCHOR_ROUTERS)
-
-    models = _text(project, "src/infra/db/models/__init__.py")
-    assert "from src.infra.db.models.order import OrderModel  # noqa: F401" in models
-
-    migration = _text(
-        project, next(c for c in result.created if c.endswith("_add_orders.py"))
-    )
-    # 新项目没有任何迁移：第一个模块的迁移是迁移链的起点，也没有 users 表可依赖
-    assert "down_revision: str | None = None" in migration
-    assert "owner_id" not in migration
-    assert "users" not in migration
+    assert "from src.api.routers import amazon_threads" in router
+    assert router.index("amazon_threads.router") < router.index(ANCHOR_ROUTERS)
 
 
-def test_second_module_chains_migrations_and_sorts_router_imports(
-    project: Path,
-) -> None:
-    first = add_module(project, build_names("orders", None, None), fmt=False)
-    second = add_module(project, build_names("customers", None, None), fmt=False)
-
+def test_second_module_sorts_router_imports(project: Path) -> None:
+    add_module(project, build_names("orders", None, None), fmt=False)
+    add_module(project, build_names("customers", None, None), fmt=False)
     assert "from src.api.routers import customers, orders" in _text(
         project, "src/api/router.py"
-    )
-
-    orders_file = next(
-        project / c for c in first.created if c.endswith("_add_orders.py")
-    )
-    orders_rev = re.search(
-        r'^revision: str = "(\w+)"', orders_file.read_text(encoding="utf-8"), re.M
-    )
-    assert orders_rev is not None
-    customers_file = next(
-        project / c for c in second.created if c.endswith("_add_customers.py")
-    )
-    assert (
-        f'down_revision: str | None = "{orders_rev.group(1)}"'
-        in customers_file.read_text(encoding="utf-8")
     )
 
 
@@ -166,7 +131,7 @@ def test_compound_name_is_not_substituted_twice(project: Path) -> None:
         content = _text(project, rel)
         assert "line_line" not in content
         assert "LineLine" not in content
-    assert "class LineItem:" in _text(project, "src/domain/entities/line_item.py")
+    assert "定义领域实体" in _text(project, "src/domain/entities/line_item.py")
     assert 'prefix="/line_items"' in _text(project, "src/api/routers/line_items.py")
 
 
@@ -259,7 +224,7 @@ def test_cli_add_module(project: Path, capsys: pytest.CaptureFixture[str]) -> No
     assert "src/api/routers/orders.py" in out
     assert "/api/v1/orders" in out
     assert (project / "tests" / "test_orders.py").is_file()
-    assert list((project / "alembic" / "versions").glob("*_add_orders.py"))
+    assert not list((project / "alembic" / "versions").glob("*_add_orders.py"))
 
 
 def test_cli_add_module_errors(

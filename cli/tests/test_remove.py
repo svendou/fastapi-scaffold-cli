@@ -46,7 +46,7 @@ def test_cli_add_and_remove_no_db(
     assert main(["add", *args]) == 0
     assert db_file.read_bytes() == db_before
     assert not list((project / "alembic/versions").glob("*.py"))
-    assert "HttpStatusReader(client)" in dependencies.read_text(encoding="utf-8")
+    assert dependencies.read_bytes() == before[1]
     paths = [
         project / relative
         for relative in (
@@ -79,7 +79,7 @@ def test_add_then_remove_restores_project_byte_for_byte(project: Path) -> None:
     add_module(project, build_names("orders", None, "订单"), fmt=False)
     assert _snapshot(project) != before
 
-    _remove(project, "orders", purge_migration=True)
+    _remove(project, "orders")
     assert _snapshot(project) == before
 
 
@@ -88,30 +88,48 @@ def test_remove_one_of_two_modules_keeps_the_other(project: Path) -> None:
     after_orders = _snapshot(project)
     add_module(project, build_names("customers", None, None), fmt=False)
 
-    # customers 的迁移是当前 head，可以连迁移一起删，结果应与只加了 orders 时一致
-    _remove(project, "customers", purge_migration=True)
+    _remove(project, "customers")
     assert _snapshot(project) == after_orders
 
 
-def test_default_keeps_migration_and_explains_next_step(project: Path) -> None:
-    result = add_module(project, build_names("orders", None, None), fmt=False)
-    migration = next(c for c in result.created if c.endswith("_add_orders.py"))
+def _legacy_crud_migration(
+    project: Path, module: str, revision: str, down_revision: str | None = None
+) -> Path:
+    result = add_module(project, build_names(module, None, None), fmt=False)
+    router = project / next(path for path in result.created if "/api/routers/" in path)
+    content = router.read_text(encoding="utf-8")
+    router.write_text(
+        "\n".join(
+            line for line in content.splitlines() if "# [scaffold:module:" not in line
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    migration = project / "alembic" / "versions" / f"{revision}_add_{module}.py"
+    migration.write_text(
+        f"revision = {revision!r}\ndown_revision = {down_revision!r}\n",
+        encoding="utf-8",
+    )
+    return migration
 
+
+def test_default_keeps_legacy_migration_and_explains_next_step(project: Path) -> None:
+    migration = _legacy_crud_migration(project, "orders", "rev1")
     notes = _remove(project, "orders")
-    assert (project / migration).is_file()
+    assert migration.is_file()
     assert any("drop orders" in note for note in notes)
     assert not (project / "src/api/routers/orders.py").exists()
-    router = (project / "src/api/router.py").read_text(encoding="utf-8")
-    assert "orders" not in router
 
 
-def test_purge_refused_when_migration_is_not_head(project: Path) -> None:
-    add_module(project, build_names("orders", None, None), fmt=False)
-    add_module(project, build_names("customers", None, None), fmt=False)
+def test_purge_refused_when_legacy_migration_is_not_head(project: Path) -> None:
+    _legacy_crud_migration(project, "orders", "rev1")
+    head = _legacy_crud_migration(project, "customers", "rev2", "rev1")
     before = _snapshot(project)
     with pytest.raises(GenerateError, match="不是当前 alembic head"):
         plan_removal(project, "orders", purge_migration=True)
     assert _snapshot(project) == before
+    _remove(project, "customers", purge_migration=True)
+    assert not head.exists()
 
 
 def test_singular_is_read_from_code(project: Path) -> None:
@@ -126,7 +144,7 @@ def test_singular_is_read_from_code(project: Path) -> None:
 def test_compound_name(project: Path) -> None:
     before = _snapshot(project)
     add_module(project, build_names("line_items", None, None), fmt=False)
-    _remove(project, "line_items", purge_migration=True)
+    _remove(project, "line_items")
     assert _snapshot(project) == before
 
 
@@ -187,7 +205,6 @@ def test_cli_remove_with_yes(project: Path) -> None:
             "--path",
             str(project),
             "--yes",
-            "--purge-migration",
             "--no-format",
         ]
     )

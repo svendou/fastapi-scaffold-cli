@@ -112,7 +112,7 @@ uv tool install "git+https://github.com/svendou/fastapi-scaffold-cli#subdirector
 
 ```text
 fastapi-scaffold new <目录>        创建新项目
-fastapi-scaffold add [--db] <模块名>  新增业务模块（默认无数据库，加 --db 生成 CRUD）
+fastapi-scaffold add [--db] <模块名>  新增业务模块骨架（加 --db 生成数据库层文件）
 fastapi-scaffold remove <模块名>   删除 add 添加的业务模块
 fastapi-scaffold skills            下载最新 FastAPI 和 Python 规范，覆盖项目 skills/ 下的副本
 fastapi-scaffold agents            预览或更新项目 AGENTS.md
@@ -176,25 +176,25 @@ REDIS__URL=redis://:password@host:6379/0
 在项目根目录执行：
 
 ```bash
-fastapi-scaffold add amazon_trends                  # 无数据库的 HTTP 查询模块
-fastapi-scaffold add --db orders --label 订单        # 数据库 CRUD 模块
+fastapi-scaffold add amazon_trends                  # 无数据库模块骨架
+fastapi-scaffold add --db orders --label 订单        # 数据库模块骨架
 fastapi-scaffold add amazon_trends --dry-run         # 预览生成和注册
 ```
 
-默认生成路由、DTO、用例、查询端口、HTTP 适配器和 Mock 测试。配置上游地址后即可按实际接口对接。未配置时，接口返回 503 `FEATURE_DISABLED`。
+默认创建路由、DTO、用例、端口、适配器和测试文件。`--db` 则创建路由、DTO、用例、实体、ORM 模型、仓储和测试文件。
 
-`--db` 生成实体、DTO、用例、ORM 模型、仓储、路由、建表迁移和测试。升级前使用的 CRUD 命令需要补上 `--db`。两种模块都会自动注册，接口默认公开，权限按业务配置。
+每个文件顶部写明职责。路由文件初始化 `APIRouter` 并注册到总路由，接口处理函数和其他层由业务代码实现。数据库模块定义并注册 ORM 模型后，再按需生成 Alembic 迁移。
 
 每个参数做什么、默认值、什么时候用：执行 `fastapi-scaffold add --help` 查看，或看生成项目里 `AGENTS.md` 的第 4.0 节。
 
 ### 删除业务模块：remove
 
-删除 `add` 生成的模块并撤销注册，CLI 会识别模块类型。下方迁移相关选项适用于 CRUD 模块。
+删除 `add` 生成的模块并撤销注册，CLI 会识别模块类型。下方迁移相关选项适用于旧版生成的建表迁移。
 
 ```bash
 fastapi-scaffold remove orders --dry-run            # 先预览要删除和修改的内容
 fastapi-scaffold remove orders                      # 确认后删除；建表迁移保留
-fastapi-scaffold remove orders --purge-migration    # 刚 add、迁移还没执行过：连迁移一起删，项目恢复原样
+fastapi-scaffold remove orders --purge-migration    # 旧版生成的迁移从未执行过时，可以一起删除
 ```
 
 - 执行前会列出全部改动并要求输入 `y` 确认；脚本或 AI 等非交互环境需加 `--yes`
