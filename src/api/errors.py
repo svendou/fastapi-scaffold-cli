@@ -48,8 +48,7 @@ def _status_for(exc: AppError) -> int:
     return status.HTTP_400_BAD_REQUEST
 
 
-async def app_error_handler(request: Request, exc: Exception) -> JSONResponse:
-    assert isinstance(exc, AppError)  # noqa: S101 - 由注册类型保证
+async def app_error_handler(request: Request, exc: AppError) -> JSONResponse:
     status_code = _status_for(exc)
     log = logger.error if status_code >= 500 else logger.info
     log(
@@ -67,8 +66,9 @@ async def app_error_handler(request: Request, exc: Exception) -> JSONResponse:
     )
 
 
-async def http_exception_handler(request: Request, exc: Exception) -> JSONResponse:
-    assert isinstance(exc, StarletteHTTPException)  # noqa: S101
+async def http_exception_handler(
+    request: Request, exc: StarletteHTTPException
+) -> JSONResponse:
     return JSONResponse(
         status_code=exc.status_code,
         content=error_payload(f"HTTP_{exc.status_code}", str(exc.detail)),
@@ -77,9 +77,8 @@ async def http_exception_handler(request: Request, exc: Exception) -> JSONRespon
 
 
 async def validation_exception_handler(
-    request: Request, exc: Exception
+    request: Request, exc: RequestValidationError
 ) -> JSONResponse:
-    assert isinstance(exc, RequestValidationError)  # noqa: S101
     return JSONResponse(
         status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
         content=error_payload(
@@ -89,7 +88,7 @@ async def validation_exception_handler(
 
 
 def register_exception_handlers(app: FastAPI) -> None:
-    app.add_exception_handler(AppError, app_error_handler)
-    app.add_exception_handler(StarletteHTTPException, http_exception_handler)
-    app.add_exception_handler(RequestValidationError, validation_exception_handler)
+    app.exception_handler(AppError)(app_error_handler)
+    app.exception_handler(StarletteHTTPException)(http_exception_handler)
+    app.exception_handler(RequestValidationError)(validation_exception_handler)
     # 未捕获异常由 RequestContextMiddleware 兜底，保证响应仍带 X-Request-ID

@@ -6,9 +6,10 @@
 
 from functools import lru_cache
 from pathlib import Path
-from typing import Literal, Self
+from typing import Literal, Self, TypeGuard
 
-from pydantic import BaseModel, Field, SecretStr, model_validator
+from pydantic import BaseModel, Field, model_validator
+from pydantic.types import SecretStr
 from pydantic_settings import (
     BaseSettings,
     PydanticBaseSettingsSource,
@@ -145,7 +146,7 @@ class Settings(BaseSettings):
     database: DatabaseSettings = DatabaseSettings()
     redis: RedisSettings = RedisSettings()
     llm: LLMSettings = LLMSettings()
-    cors_origins: list[str] = Field(default_factory=lambda: ["http://localhost:3000"])
+    cors_origins: list[str] = Field(default_factory=lambda: ["*"])
 
     @classmethod
     def settings_customise_sources(
@@ -168,13 +169,14 @@ class Settings(BaseSettings):
     @model_validator(mode="after")
     def _check_production_safety(self) -> Self:
         # 开关打开就必须给出连接地址，避免带着占位地址启动后才在请求时报错
-        if self.database.enabled and not _has_value(self.database.url):
-            raise ValueError(
-                "database.enabled=true 时必须配置数据库地址：在 .env 中填写 DATABASE__URL，"
-                "如 postgresql+asyncpg://user:password@host:5432/dbname"
-            )
         if self.database.enabled:
-            _check_database_url(self.database.url.get_secret_value())
+            url = self.database.url
+            if not _has_value(url):
+                raise ValueError(
+                    "database.enabled=true 时必须配置数据库地址：在 .env 中填写 DATABASE__URL，"
+                    "如 postgresql+asyncpg://user:password@host:5432/dbname"
+                )
+            _check_database_url(url.get_secret_value())
         if self.redis.enabled and not _has_value(self.redis.url):
             raise ValueError(
                 "redis.enabled=true 时必须配置 Redis 地址：在 .env 中填写 REDIS__URL，"
@@ -204,7 +206,7 @@ def _check_database_url(url: str) -> None:
     )
 
 
-def _has_value(secret: SecretStr | None) -> bool:
+def _has_value(secret: SecretStr | None) -> TypeGuard[SecretStr]:
     return secret is not None and bool(secret.get_secret_value().strip())
 
 

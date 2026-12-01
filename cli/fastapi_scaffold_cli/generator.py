@@ -60,6 +60,8 @@ def _copy_template(template: Path, opts: ProjectOptions) -> int:
     for src in iter_template_files(template):
         relative = src.relative_to(template)
         dest = opts.target / relative
+        if relative == Path(".env.example"):
+            dest = opts.target / ".env"
         dest.parent.mkdir(parents=True, exist_ok=True)
         if relative.parts[0] == "skills":
             shutil.copy(src, dest)
@@ -76,15 +78,6 @@ def _copy_template(template: Path, opts: ProjectOptions) -> int:
         shutil.copymode(src, dest)
         count += 1
     return count
-
-
-def _write_env(opts: ProjectOptions) -> None:
-    """由 .env.example 生成 .env。数据库 / Redis 默认关闭，连接地址和各类密钥由使用者按需填写。"""
-    example = opts.target / ".env.example"
-    if not example.is_file():
-        return
-    text = example.read_bytes().decode("utf-8").replace("\r\n", "\n")
-    (opts.target / ".env").write_text(text, encoding="utf-8", newline="")
 
 
 def _write_readme(opts: ProjectOptions) -> None:
@@ -169,10 +162,9 @@ def generate(opts: ProjectOptions) -> list[str]:
     template = find_template_dir()
     opts.target.mkdir(parents=True, exist_ok=True)
     count = _copy_template(template, opts)
-    _write_env(opts)
     _write_readme(opts)
 
-    notes = [f"已生成 {count + 2} 个文件（含 .env，按需填写）"]
+    notes = [f"已生成 {count + 1} 个文件（含 .env，按需填写）"]
     uv = shutil.which("uv")
     if opts.lock:
         if uv and run_command([uv, "lock"], opts.target):

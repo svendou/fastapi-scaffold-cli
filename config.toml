@@ -3,7 +3,7 @@
 # 优先级：环境变量 > .env > 本文件 > 代码默认值
 # ============================================================
 
-cors_origins = ["http://localhost:3000", "http://localhost:5173"]
+cors_origins = ["*"]              # 开发环境允许任意来源。Compose 使用 prod，部署前填入前端的实际来源
 
 [app]
 name = "FastAPI App"

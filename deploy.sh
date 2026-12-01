@@ -46,7 +46,7 @@ preflight() {
     docker compose version >/dev/null 2>&1 || die "需要 Docker Compose v2（docker compose）"
     docker info >/dev/null 2>&1 || die "Docker 守护进程未运行或当前用户无权限"
     [[ -f "$COMPOSE_FILE" ]] || die "找不到 $COMPOSE_FILE"
-    [[ -f .env ]] || die "缺少 .env：cp .env.example .env 并填写（fastapi-scaffold new 会自动生成）"
+    [[ -f .env ]] || die "缺少 .env：请在项目根目录创建 .env，并填写当前部署环境的配置"
     compose config --quiet || die "compose 配置校验失败"
     [[ "$WAIT_TIMEOUT" =~ ^[1-9][0-9]*$ ]] || die "WAIT_TIMEOUT 必须是正整数"
 

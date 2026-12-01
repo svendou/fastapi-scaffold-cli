@@ -17,8 +17,8 @@ from typing import Any, TypeVar
 
 import httpx
 from langchain_core.exceptions import LangChainException
-from langchain_core.messages import SystemMessage
-from langchain_core.prompts import ChatPromptTemplate
+from langchain_core.messages.system import SystemMessage
+from langchain_core.prompts.chat import ChatPromptTemplate
 from langchain_openai import ChatOpenAI
 from openai import OpenAIError
 from pydantic import BaseModel, ValidationError
@@ -122,15 +122,15 @@ class LLMClient:
         name, model = self._get_model(model_name)
         schema = pydantic_model.model_json_schema()
 
-        messages: list[tuple[str, str] | SystemMessage] = [("system", SYSTEM_PROMPT)]
-        if system_prompt:
-            messages.append(SystemMessage(content=system_prompt))
-        messages.append(("human", human_prompt))
+        extra_system = [SystemMessage(content=system_prompt)] if system_prompt else []
+        prompt = ChatPromptTemplate.from_messages(
+            [("system", SYSTEM_PROMPT), *extra_system, ("human", human_prompt)]
+        )
 
         structured = model.with_structured_output(
             schema=pydantic_model, method="json_schema", strict=True
         )
-        chain = (ChatPromptTemplate.from_messages(messages) | structured).with_retry(
+        chain = (prompt | structured).with_retry(
             stop_after_attempt=self._settings.retry_attempts,
             retry_if_exception_type=(
                 ValidationError,

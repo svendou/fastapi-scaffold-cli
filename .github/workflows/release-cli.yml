@@ -62,7 +62,9 @@ jobs:
           "$exe" --version
           "$exe" new "$RUNNER_TEMP/smoke-api" --no-git --no-lock
           test -f "$RUNNER_TEMP/smoke-api/src/main.py"
+          test ! -e "$RUNNER_TEMP/smoke-api/.github"
           test -f "$RUNNER_TEMP/smoke-api/.env"
+          test ! -e "$RUNNER_TEMP/smoke-api/.env.example"
           # add / remove 依赖打包进可执行文件的 items 样板，需要实际跑一遍
           "$exe" add orders --path "$RUNNER_TEMP/smoke-api" --no-format
           test -f "$RUNNER_TEMP/smoke-api/src/api/routers/orders.py"

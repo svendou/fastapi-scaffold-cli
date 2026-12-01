@@ -28,7 +28,7 @@ EXCLUDED_DIRS = {
 # 相对仓库根目录的路径（POSIX 风格），只属于脚手架自身、不应进入新项目
 EXCLUDED_PATHS = {
     "cli",
-    ".github/workflows/release-cli.yml",
+    ".github",
     "README.md",  # 新项目的 README 由 CLI 单独生成
     "install.sh",  # CLI 的安装脚本，不属于业务项目
     "install.ps1",
@@ -43,6 +43,8 @@ SAMPLES_DIR = "scaffold_samples"
 def is_excluded(rel_path: str, *, bundle: bool = False) -> bool:
     """bundle=True：判断是否应打进 CLI（包含样板）；False：判断是否应复制进新项目。"""
     parts = rel_path.split("/")
+    if parts[-1].startswith(".env.") and rel_path != ".env.example":
+        return True
     if any(part in EXCLUDED_DIRS for part in parts):
         return True
     if any(rel_path == p or rel_path.startswith(p + "/") for p in EXCLUDED_PATHS):

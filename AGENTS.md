@@ -86,7 +86,7 @@ fastapi-app/
 ├── tests/                      # SQLite 临时库，无需外部服务
 ├── skills/                     # fastapi.md、python-patterns.md，由 fastapi-scaffold skills 更新
 ├── config.toml                 # 非敏感默认配置
-├── .env.example                # 敏感配置模板
+├── .env                        # 本地环境配置，由 new 生成，按需填写密钥
 ├── Dockerfile · compose.yml · deploy.sh
 └── AGENTS.md                   # 本文件
 ```
@@ -317,7 +317,7 @@ fastapi-scaffold new ./order-service --title "订单服务" --port 18090
 | `--force` | 目录非空时仍然写入（需用户明确同意） | 否 |
 | `--no-git` / `--no-lock` | 不初始化 git / 不执行 `uv lock` | |
 
-会复制模板、替换项目名和端口、生成带**随机密钥**的 `.env`（不要打印、不要提交）、执行 `uv lock`、`git init`。
+会复制模板、替换项目名和端口、生成 `.env`（按需填写密钥，不要打印、不要提交）、执行 `uv lock`、`git init`。
 然后 `cd` 进去执行 `uv sync`、`uv run python -m src.main` 即可启动。数据库和 Redis 默认不使用，需要时按第 5 节“数据库与 Redis”配置连接地址。
 
 ### 4.8 常见报错
@@ -428,7 +428,7 @@ reply = await llm.chat(messages, model_name="gpt")
 8. **一个 HTTP 方法一个函数**。
 9. **请求体大小用 `max_body_size` 限制**（已在 `create_app` 按 `app.max_body_size` 配置）。
 10. 流式响应 / SSE 用 `response_class=EventSourceResponse` + `yield`。
-11. 可观测性优先使用 FastAPI 原生 OpenTelemetry（见 `.env.example` 中的 `OTEL_*`）。
+11. 可观测性优先使用 FastAPI 原生 OpenTelemetry（见 `.env` 中的 `OTEL_*`）。
 12. 启动可用 FastAPI CLI：`uv run fastapi dev`（入口见 `pyproject.toml` 的 `[tool.fastapi]`）。
 13. **每个接口必须写 `summary` 和 `description`**（本项目约定，`tests/test_openapi_docs.py` 强制检查，漏写测试失败）：
     - `summary`：一句短语，列表里一眼看懂，如“分页查询订单”
@@ -465,7 +465,7 @@ reply = await llm.chat(messages, model_name="gpt")
 
 - `uv run pytest`：使用 `tests/conftest.py` 的 `client` 夹具，SQLite 临时库，无需 Docker
 - 每个业务模块一个 `tests/test_<模块>.py`；断言状态码和 `code` 字段
-- CI（`.github/workflows/ci.yml`）执行 lint、测试、迁移校验，均不依赖 Docker
+- 在项目根目录运行 `uv run ruff check .` 和 `uv run pytest` 可检查代码和测试，迁移校验见第 9 节。
 
 ---
 
@@ -477,7 +477,7 @@ reply = await llm.chat(messages, model_name="gpt")
 - 部署：`config.toml` 设 `[database] migrate_on_deploy = true` 后，`./deploy.sh deploy` 会在切换新版本前自动迁移；保持 `false` 时只能用 `./deploy.sh migrate` 手动执行
 - **迁移前请自行备份数据库**，部署脚本不会备份
 - 迁移文件只用 `alembic revision --autogenerate` 生成，再人工检查
-- `uv run alembic check` 用于确认模型与迁移一致（CI 中强制执行）
+- `uv run alembic check` 用于确认模型与迁移一致
 - **迁移必须向后兼容（先加后删）**：部署时先迁移再切换版本，失败会回滚到旧镜像，旧代码必须能在新表结构上运行。删字段分两次发布：先停止使用，再删除
 - 约束命名由 `infra/db/base.py` 的 `NAMING_CONVENTION` 统一生成，不要手写约束名
 

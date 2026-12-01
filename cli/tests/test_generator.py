@@ -3,6 +3,7 @@ from pathlib import Path
 import pytest
 from fastapi_scaffold_cli.generator import GenerateError, ProjectOptions, generate
 from fastapi_scaffold_cli.main import main
+from fastapi_scaffold_cli.template_files import iter_template_files
 
 
 def _opts(target: Path, **kw) -> ProjectOptions:
@@ -26,7 +27,7 @@ def test_generate_project(tmp_path: Path) -> None:
     assert (target / ".gitattributes").is_file()
     # 脚手架自身的文件不进入新项目
     assert not (target / "cli").exists()
-    assert not (target / ".github" / "workflows" / "release-cli.yml").exists()
+    assert not (target / ".github").exists()
     # add 用的样板随 CLI 打包，但不进入新项目；骨架里也没有 auth / items / users 业务模块
     assert not (target / "scaffold_samples").exists()
     for rel in (
@@ -46,6 +47,7 @@ def test_generate_project(tmp_path: Path) -> None:
     assert "Order Service" in (target / "README.md").read_text(encoding="utf-8")
 
     env = (target / ".env").read_text(encoding="utf-8")
+    assert not (target / ".env.example").exists()
     assert "APP__ENV=dev" in env
     assert "AUTH__" not in env  # 骨架不含登录，也就没有登录密钥
     # 模板中的 LF 换行被保留
@@ -57,6 +59,14 @@ def test_refuses_non_empty_dir(tmp_path: Path) -> None:
     with pytest.raises(GenerateError):
         generate(_opts(tmp_path))
     generate(_opts(tmp_path, force=True))
+
+
+def test_only_env_example_can_be_bundled(tmp_path: Path) -> None:
+    for name in (".env", ".env.local", ".env.production", ".env.example"):
+        (tmp_path / name).touch()
+    assert list(iter_template_files(tmp_path, bundle=True)) == [
+        tmp_path / ".env.example"
+    ]
 
 
 def test_invalid_name(tmp_path: Path) -> None:

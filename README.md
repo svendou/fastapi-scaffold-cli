@@ -5,7 +5,7 @@
 
 生成的项目包含：分层架构（domain / application / infra / api）、SQLAlchemy 2.0 async + Alembic（支持 PostgreSQL / MySQL）、
 可选的 Redis 连接、统一响应与异常、结构化日志、Docker 两阶段构建、
-带自动回滚的 `deploy.sh`、无 Docker 的 GitHub Actions CI，以及给 AI 编码助手读的 `AGENTS.md`。
+带自动回滚的 `deploy.sh`，以及给 AI 编码助手读的 `AGENTS.md`。
 
 **数据库和 Redis 默认都不使用**，生成后不配置任何外部服务就能直接运行。需要时在配置里打开开关、填写连接地址即可；
 项目只负责连接和使用，不会创建、启动或部署数据库，也不会擅自改动已有库的表结构。
@@ -126,7 +126,7 @@ fastapi-scaffold new ./order-service                         # 项目名默认�
 fastapi-scaffold new ./order-service --title "订单服务" --port 18090
 ```
 
-执行后会：复制模板 → 替换项目名/端口 → 生成带**随机密钥**的 `.env` → 写入业务 README →
+执行后会：复制模板 → 替换项目名/端口 → 生成按需填写的 `.env` → 写入业务 README →
 执行 `uv lock` → `git init`（已暂存，未提交）并把 `deploy.sh` 标记为可执行。
 
 | 参数 | 说明 | 默认 |
@@ -245,7 +245,7 @@ AGENTS.md 同时包含项目的架构与开发规范，所以 AI 生成的代码
 | `cli/` | 命令行工具源码；构建 wheel / 可执行文件时把模板打进去 |
 | `install.sh` / `install.ps1` | 一行命令安装脚本（Linux·macOS / Windows），下载 Release 里的可执行文件 |
 | `.github/workflows/release-cli.yml` | 多平台测试 + PyInstaller 单文件打包；推送 `cli-v*` 标签时发布 Release |
-| `README.md`、`cli/`、`install.sh`、`install.ps1`、`release-cli.yml` | 脚手架自己的文件，**不会**被复制到新项目 |
+| `README.md`、`cli/`、`install.sh`、`install.ps1`、`.github/` | 脚手架自己的文件，**不会**被复制到新项目 |
 
 模板里的项目名占位符是 `fastapi-app` / `FastAPI App`，生成时会被替换成你的项目名；
 命令名 `fastapi-scaffold` 与此无关，不会被替换。

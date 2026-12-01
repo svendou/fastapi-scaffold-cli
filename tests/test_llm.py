@@ -101,12 +101,17 @@ async def test_choose_model_by_name() -> None:
     calls: list[dict] = []
     llm = _llm(_settings(default="qwen"), calls)
 
-    assert (await _generate(llm)).title == "ok"  # 不传 model_name → default
+    literal_prompt = '请保留 {"title": "示例"}'
+    assert (await _generate(llm, system_prompt=literal_prompt)).title == "ok"
     assert (await _generate(llm, model_name="gpt")).title == "ok"
 
     assert calls[0]["url"] == "https://dashscope.example.com/v1/chat/completions"
     assert calls[0]["auth"] == "Bearer sk-qwen"
     assert calls[0]["body"]["model"] == "qwen-max"
+    assert calls[0]["body"]["messages"][1] == {
+        "role": "system",
+        "content": literal_prompt,
+    }
     assert calls[1]["url"] == "https://openai.example.com/v1/chat/completions"
     assert calls[1]["auth"] == "Bearer sk-gpt"
     assert calls[1]["body"]["model"] == "gpt-4o-mini"
