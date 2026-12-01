@@ -18,6 +18,8 @@ from pathlib import Path
 from fastapi_scaffold_cli.generator import GenerateError
 from fastapi_scaffold_cli.module_generator import (
     _SAMPLES,
+    MODULE_PATTERN,
+    NO_DB_SAMPLES,
     ModuleNames,
     _format_files,
     _read,
@@ -31,6 +33,7 @@ from fastapi_scaffold_cli.module_generator import (
 )
 
 _ENTITY_IMPORT = re.compile(r"^from \w+\.domain\.entities\.(\w+) import \w+", re.M)
+_NO_DB_MODULE = re.compile(r"^# \[scaffold:no-db-module:([a-z][a-z0-9_]*)\]$", re.M)
 
 
 # ------------------------------------------------------------- 文本编辑 ---
@@ -197,14 +200,38 @@ def plan_removal(
     purge_migration: bool = False,
 ) -> RemovalPlan:
     """plural 为 add 时使用的模块名；单数默认从模块代码中读取，读不到再按英文规则推断。"""
-    pkg = check_project(project)
+    pkg = detect_package(project)
+    if not MODULE_PATTERN.fullmatch(plural):
+        build_names(plural, singular, None)
+    no_db_singular = None
+    for folder in ("api/routers", "application/ports"):
+        path = project / pkg / folder / f"{plural}.py"
+        if path.is_file() and (
+            match := _NO_DB_MODULE.search(path.read_text(encoding="utf-8"))
+        ):
+            no_db_singular = match.group(1)
+            break
+    db = no_db_singular is None
+    if db:
+        check_project(project)
+    elif purge_migration:
+        raise GenerateError(f"模块 {plural} 无数据库迁移，无需 --purge-migration")
+    elif singular is not None and singular != no_db_singular:
+        raise GenerateError(
+            f"模块 {plural} 的单数名是 {no_db_singular}，请核对 --singular"
+        )
     versions_dir = project / "alembic" / "versions"
-    names = build_names(plural, singular or detect_singular(project, plural), None)
+    names = build_names(
+        plural,
+        singular or no_db_singular or detect_singular(project, plural),
+        None,
+        db=db,
+    )
     p, s, pascal = names.plural, names.singular, names.pascal
     plan = RemovalPlan(project=project, names=names)
 
     # 1) 模块文件
-    for _, pattern in _SAMPLES:
+    for _, pattern in _SAMPLES if db else NO_DB_SAMPLES:
         rel = pattern.format(pkg=pkg, s=s, p=p)
         if (project / rel).is_file():
             plan.delete.append(rel)
@@ -273,6 +300,8 @@ def plan_removal(
         ),
     ]
     for rel, label, transform in steps:
+        if not db and rel not in (f"{pkg}/api/dependencies.py", f"{pkg}/api/router.py"):
+            continue
         file = plan.edits.get(rel) or _read(project / rel)
         new_text, found = transform(file.text)
         if found:
@@ -281,6 +310,21 @@ def plan_removal(
             plan.unregistered.append(f"{rel}: {label}")
         else:
             plan.not_found.append(f"{rel}: {label}")
+
+    if not db:
+        rel = f"{pkg}/api/dependencies.py"
+        file = plan.edits.get(rel) or _read(project / rel)
+        file.text, found = remove_import_name(
+            file.text, f"{pkg}.infra.adapters.{p}", f"Http{pascal}Reader"
+        )
+        label = f"{rel}: import Http{pascal}Reader"
+        if found:
+            plan.edits[rel] = file
+            plan.unregistered.append(label)
+        else:
+            plan.not_found.append(label)
+        plan.uncommitted = _uncommitted(project, plan.delete)
+        return plan
 
     if not plan.delete and not plan.unregistered:
         raise GenerateError(

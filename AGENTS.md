@@ -152,13 +152,14 @@ RequestContextMiddleware   生成/透传 X-Request-ID，访问日志，未捕获
 | `--no-git` | 不执行 `git init` | 会初始化 git 并暂存全部文件（不提交） | 项目要放进已有仓库的子目录时 |
 | `--no-lock` | 缺少内置锁文件时也不执行 `uv lock` | 有内置锁文件时直接使用，否则尝试 `uv lock` | 使用无锁文件的自定义模板且需要离线生成时 |
 
-**`add <模块名>`：新增业务模块**（在项目根目录执行）
+**`add [--db] <模块名>`：新增业务模块**（在项目根目录执行）
 
 | 参数 | 作用 | 默认 | 什么时候用 |
 |------|------|------|-----------|
-| `<模块名>` | **复数**、小写字母 + 下划线，如 `orders`、`line_items`。它就是表名、接口地址（`/api/v1/orders`）和部分文件名 | 必填 | 每次都要 |
+| `<模块名>` | 小写字母、数字和下划线，如 `amazon_trends`、`orders`。用于接口路径和文件名，CRUD 模块也用它作表名 | 必填 | 每次都要 |
+| `--db` | 生成数据库 CRUD 模块与迁移 | 生成无数据库模块 | 业务需要本地数据持久化时 |
 | `--label 中文名` | 模块的中文名称。用在接口文档分组、接口说明（“分页查询我的订单”）、错误提示（“订单不存在”）、字段说明和文件注释里 | 用英文单数名，文案会变成“order不存在” | **建议每次都写** |
-| `--singular 单数` | 单数形式，用于类名（`Order`、`OrderService`）和实体文件名（`order.py`） | 按英文规则从模块名推断：`orders→order`、`categories→category`、`addresses→address` | 推断不出（`status`、`news`，会直接报错）或推断错（`movies` 会推成 `movy`）时 |
+| `--singular 单数` | 单数形式，用于类名（`Order`、`OrderService`）和实体文件名（`order.py`） | 按英文规则从模块名推断：`orders→order`、`categories→category`、`addresses→address` | 推断不出时，无数据库模块沿用模块名，CRUD 模块要求显式指定。推断错误时可覆盖 |
 | `--path 目录` | 项目根目录（包含 `src/` 和 `alembic/` 的目录） | 当前目录 | 不在项目根目录执行时 |
 | `--dry-run` | 只预览：列出将要生成和修改的文件，不写入任何内容 | 直接生成 | 不确定参数是否正确时，**先预览一遍**；输出第一行会写出推断的单数 |
 | `--no-format` | 生成后不调用 ruff 整理 import 顺序和格式 | 会整理（需要先 `uv sync`，没装好时自动跳过并提示） | 一般不用 |
@@ -190,21 +191,24 @@ RequestContextMiddleware   生成/透传 X-Request-ID，访问日志，未捕获
 
 **`info`**：显示版本号和内置模板位置，没有参数。
 
+**`agents`**：在项目根目录执行，使用当前 CLI 的内置模板预览 `AGENTS.md` 差异。`--check` 仅检查，有差异时退出码为 1。`--write` 替换整个文件，先预览并确认如何保留项目自定义规则。用 `--path` 指定其他项目目录。
+
 ### 4.1 新增业务模块（最常用）
 
 在**项目根目录**执行，AI 按下面的顺序做：
 
 1. **确认工具已安装**：`fastapi-scaffold --version`。没有则按 4.6 安装（先征得用户同意）。
 2. **确定参数**（每个参数的含义见 4.0；用户没说的自己决定，不要反复追问）：
-   - 模块名用**复数**；`--label` 用用户说的中文名（用户说“加一个订单模块” → `orders --label 订单`）
-   - 名字是 `status`、`news` 这类推断不出单数的词，或 `movies` 这类会推断错的词，加 `--singular`
+   - 默认生成无数据库模块。资源需要 ORM、仓储或建表时加 `--db`。
+   - CRUD 模块名建议用复数，`--label` 用用户说的中文名。推断错时通过 `--singular` 指定。
 
 3. **执行**（不确定时先加 `--dry-run` 预览一次）：
 
    ```bash
-   fastapi-scaffold add orders --label 订单
-   fastapi-scaffold add line_items --singular line_item
-   fastapi-scaffold add orders --dry-run
+   fastapi-scaffold add amazon_trends --label 亚马逊趋势
+   fastapi-scaffold add --db orders --label 订单
+   fastapi-scaffold add --db line_items --singular line_item
+   fastapi-scaffold add amazon_trends --dry-run
    ```
 
    **看输出里的单数名**，不对就用 `--singular` 重来。
@@ -214,7 +218,9 @@ RequestContextMiddleware   生成/透传 X-Request-ID，访问日志，未捕获
 
 ### 4.2 命令做了什么
 
-生成 8 个文件（以 `orders` / `order` 为例）：
+`add amazon_trends` 生成路由、DTO、应用用例、查询端口、HTTP 适配器和 Mock 测试，并注册到 `src/api/router.py` 和 `src/api/dependencies.py`。适配器复用 `HttpClientDep`，未配置上游时返回 503 `FEATURE_DISABLED`。
+
+`add --db orders` 生成 8 个文件（以 `orders` / `order` 为例）：
 
 | 文件 | 内容 |
 |------|------|
@@ -233,9 +239,9 @@ RequestContextMiddleware   生成/透传 X-Request-ID，访问日志，未捕获
 
 ### 4.3 生成之后必须做（AI 的工作）
 
-1. 样板字段只有 `name` / `description`。**按业务修改**：实体、DTO、ORM 模型、仓储里的转换函数、用例里的业务规则、测试。
+1. **按业务修改** DTO、用例和测试。无数据库模块在依赖装配中配置上游地址，并按实际协议修改 HTTP 适配器。CRUD 模块还需要修改实体、ORM 模型与仓储转换。
 2. 把路由的 `summary` / `description` 和 DTO 字段的 `Field(description=...)` 改成真实的业务说明（每个接口必须有，`tests/test_openapi_docs.py` 会检查，见第 6 节第 13 条）。
-3. 改了模型字段后，用 `uv run alembic revision --autogenerate -m "..."` **另起一个迁移**并人工检查；**不要手改已应用的迁移**（命令生成的建表迁移只对应样板字段）。
+3. CRUD 模块改了模型字段后，用 `uv run alembic revision --autogenerate -m "..."` **另起一个迁移**并人工检查；**不要手改已应用的迁移**（命令生成的建表迁移只对应样板字段）。
 4. 生成的接口是**公开的，没有登录校验**。登录、权限、缓存、限流、后台任务等脚手架不内置，按业务自行实现；不要为此删除 `add` 依赖的锚点注释。
 
 ### 4.4 约定与限制
@@ -247,15 +253,14 @@ RequestContextMiddleware   生成/透传 X-Request-ID，访问日志，未捕获
 
 ### 4.5 删除业务模块：remove
 
-`remove` 只用来删除 `add` 生成的模块，与 `add` 完全对称：删除那 7 个模块文件，并从 5 个已有文件中撤销注册。
-刚 `add` 完、还没执行过迁移时，`remove --purge-migration` 会让项目**逐字节恢复原样**。
+`remove` 支持两种模块，会自动识别并撤销对应注册。无数据库模块保留路由及端口中的 `# [scaffold:no-db-module:...]` 标记以供识别，无需处理迁移。CRUD 模块默认保留建表迁移。
 
 AI 按下面的顺序做（删除不可逆，**必须先让用户确认**）：
 
 1. 先预览：`fastapi-scaffold remove orders --dry-run`，把输出里“将删除文件 / 将撤销注册 / 没找到”的列表给用户看。
    标着“未提交到 git，删除后无法找回”的文件要特别提醒。
 2. 用户同意后执行：`fastapi-scaffold remove orders --yes`（AI 的终端是非交互环境，不加 `--yes` 会直接报错，不会删除任何东西）。
-3. 处理迁移（二选一）：
+3. 删除 CRUD 模块时处理迁移（二选一）：
    - **模块已经部署过 / 迁移已在任何数据库执行过**：不加 `--purge-migration`。建表迁移会保留（历史迁移不能删），
      然后执行 `uv run alembic revision --autogenerate -m "drop orders"` 生成删表迁移并人工检查（需要连接已升级到最新的数据库）。
      在此之前 `alembic check` 会提示模型与迁移不一致，这是预期的
@@ -508,7 +513,9 @@ reply = await llm.chat(messages, model_name="gpt")
 uv sync                                  # 安装依赖（含 dev 组）
 uv run pre-commit install                # 安装提交钩子
 uv run alembic upgrade head              # 建表（仅启用数据库、且表结构由本项目管理时）
-fastapi-scaffold add orders --label 订单          # 新增业务模块（见第 4 节）
+fastapi-scaffold add amazon_trends              # 新增无数据库模块
+fastapi-scaffold add --db orders --label 订单    # 新增数据库 CRUD 模块
+fastapi-scaffold agents                         # 预览内置 AGENTS.md 更新
 fastapi-scaffold remove orders --dry-run         # 预览删除模块（见 4.5）
 uv run python -m src.main                # 启动（配置见 config.toml [server]）
 uv run fastapi dev                       # 或使用 FastAPI CLI 热重载

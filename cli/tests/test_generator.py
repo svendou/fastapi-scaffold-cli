@@ -101,13 +101,36 @@ def test_cli_entry(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     assert "demo-api" in capsys.readouterr().out
 
 
+def test_agents_previews_before_replacing_managed_doc(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    target = tmp_path / "order-service"
+    generate(_opts(target))
+    agents = target / "AGENTS.md"
+    readme = target / "README.md"
+    readme_before = readme.read_bytes()
+    expected = agents.read_text(encoding="utf-8")
+    args = ["agents", "--path", str(target)]
+    assert main([*args, "--check"]) == 0
+
+    agents.write_text("# 本地规则\n", encoding="utf-8")
+    assert main([*args, "--check"]) == 1
+    assert main(args) == 0
+    assert "-# 本地规则" in capsys.readouterr().out
+    assert agents.read_text(encoding="utf-8") == "# 本地规则\n"
+
+    assert main([*args, "--write"]) == 0
+    assert agents.read_text(encoding="utf-8") == expected
+    assert readme.read_bytes() == readme_before
+
+
 def test_cli_command_in_docs_is_not_rewritten(tmp_path: Path) -> None:
     """AGENTS.md 里写的是 CLI 命令名，不能被当成模板占位符替换成项目名（曾经的 bug）。"""
     target = tmp_path / "order-service"
     generate(_opts(target))
 
     agents = (target / "AGENTS.md").read_text(encoding="utf-8")
-    assert "fastapi-scaffold add orders" in agents
+    assert "fastapi-scaffold add --db orders" in agents
     assert "order-service/" in agents  # 目录树标题被替换成了项目名
     assert "order-service add " not in agents
 

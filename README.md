@@ -112,9 +112,10 @@ uv tool install "git+https://github.com/svendou/fastapi-scaffold-cli#subdirector
 
 ```text
 fastapi-scaffold new <目录>        创建新项目
-fastapi-scaffold add <模块名>      在当前项目新增业务模块
+fastapi-scaffold add [--db] <模块名>  新增业务模块（默认无数据库，加 --db 生成 CRUD）
 fastapi-scaffold remove <模块名>   删除 add 添加的业务模块
 fastapi-scaffold skills            下载最新 FastAPI 和 Python 规范，覆盖项目 skills/ 下的副本
+fastapi-scaffold agents            预览或更新项目 AGENTS.md
 fastapi-scaffold update            更新 fastapi-scaffold 到最新版本
 fastapi-scaffold info              显示版本与内置模板位置
 ```
@@ -175,21 +176,20 @@ REDIS__URL=redis://:password@host:6379/0
 在项目根目录执行：
 
 ```bash
-fastapi-scaffold add orders --label 订单           # 模块名用复数、小写下划线
-fastapi-scaffold add line_items --singular line_item
-fastapi-scaffold add orders --dry-run               # 只预览，不写文件
+fastapi-scaffold add amazon_trends                  # 无数据库的 HTTP 查询模块
+fastapi-scaffold add --db orders --label 订单        # 数据库 CRUD 模块
+fastapi-scaffold add amazon_trends --dry-run         # 预览生成和注册
 ```
 
-一条命令生成 8 个文件（实体 / DTO / 用例 / ORM 模型 / 仓储 / 路由 / 建表迁移 / 测试），
-并自动注册到路由、仓储协议、UnitOfWork、依赖注入和模型表。
-新项目的骨架里**没有任何业务模块**（没有登录、用户、示例数据），业务模块都用这条命令按需生成；生成的是不带登录的公开 CRUD 接口，登录、权限、缓存等按业务自行实现。
-单数形式按英文规则推断（`categories → category`），推断不了或不对时用 `--singular` 指定。
+默认生成路由、DTO、用例、查询端口、HTTP 适配器和 Mock 测试。配置上游地址后即可按实际接口对接。未配置时，接口返回 503 `FEATURE_DISABLED`。
+
+`--db` 生成实体、DTO、用例、ORM 模型、仓储、路由、建表迁移和测试。升级前使用的 CRUD 命令需要补上 `--db`。两种模块都会自动注册，接口默认公开，权限按业务配置。
 
 每个参数做什么、默认值、什么时候用：执行 `fastapi-scaffold add --help` 查看，或看生成项目里 `AGENTS.md` 的第 4.0 节。
 
 ### 删除业务模块：remove
 
-删除 `add` 添加的模块：删掉那 7 个模块文件，并撤销它在已有文件里的注册。
+删除 `add` 生成的模块并撤销注册，CLI 会识别模块类型。下方迁移相关选项适用于 CRUD 模块。
 
 ```bash
 fastapi-scaffold remove orders --dry-run            # 先预览要删除和修改的内容
@@ -200,6 +200,18 @@ fastapi-scaffold remove orders --purge-migration    # 刚 add、迁移还没执�
 - 执行前会列出全部改动并要求输入 `y` 确认；脚本或 AI 等非交互环境需加 `--yes`
 - 未提交到 git 的文件会特别标出（删除后无法找回）
 - 已部署过的模块不要加 `--purge-migration`：保留建表迁移，再用 `alembic revision --autogenerate -m "drop orders"` 生成删表迁移
+
+### 更新项目规范：agents
+
+安装新版 CLI 后，在已有项目根目录运行：
+
+```bash
+fastapi-scaffold agents          # 预览项目规范与当前 CLI 内置规范的差异
+fastapi-scaffold agents --check  # 有差异时退出码为 1
+fastapi-scaffold agents --write  # 使用内置规范替换整个 AGENTS.md
+```
+
+如果项目有自己的规范，先看差异再决定是否替换。`agents` 可离线运行，用 `--path` 指定项目目录。
 
 ### 更新工具：update
 
@@ -227,7 +239,7 @@ fastapi-scaffold info            # 版本与内置模板位置
 
 **不需要单独安装任何东西。** 每个生成的项目根目录都有 `AGENTS.md`，Claude Code、Cursor、Codex、Copilot 等 AI 编码助手进入项目时会自动读取它。
 里面第 4 节写明了命令行工具怎么用：比如你对 AI 说“新增一个订单模块”，它读到这一节后会自己执行
-`fastapi-scaffold add orders --label 订单`，再按业务修改字段、补迁移、跑测试，而不是手写十几个文件；
+`fastapi-scaffold add --db orders --label 订单`，再按业务修改字段、补迁移、跑测试，而不是手写十几个文件；
 说“删掉订单模块”时，它会先 `remove orders --dry-run` 给你确认，再执行删除。
 
 AGENTS.md 同时包含项目的架构与开发规范，所以 AI 生成的代码会遵守同一套分层、命名、事务和接口文档约定。

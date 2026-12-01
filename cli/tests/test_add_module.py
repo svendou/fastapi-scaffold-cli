@@ -245,6 +245,7 @@ def test_cli_add_module(project: Path, capsys: pytest.CaptureFixture[str]) -> No
     code = main(
         [
             "add",
+            "--db",
             "orders",
             "--label",
             "订单",
@@ -258,12 +259,13 @@ def test_cli_add_module(project: Path, capsys: pytest.CaptureFixture[str]) -> No
     assert "src/api/routers/orders.py" in out
     assert "/api/v1/orders" in out
     assert (project / "tests" / "test_orders.py").is_file()
+    assert list((project / "alembic" / "versions").glob("*_add_orders.py"))
 
 
 def test_cli_add_module_errors(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    assert main(["add", "status", "--path", str(tmp_path)]) == 1
+    assert main(["add", "--db", "status", "--path", str(tmp_path)]) == 1
     assert "--singular" in capsys.readouterr().err
     assert main(["add", "orders", "--path", str(tmp_path)]) == 1
     assert "不是 fastapi-scaffold" in capsys.readouterr().err

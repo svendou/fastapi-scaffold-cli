@@ -14,16 +14,17 @@ OVERVIEW = f"""fastapi-scaffold {__version__} — FastAPI 大型项目脚手架
 
 命令：
   new <目录>        创建新项目
-  add <模块名>      在当前项目新增业务模块（实体 / DTO / 用例 / ORM / 仓储 / 路由 / 迁移 / 测试）
+  add [--db] <模块名>  新增业务模块（默认无数据库，加 --db 生成 CRUD）
   remove <模块名>   从当前项目删除业务模块，并撤销它的注册
   skills            更新项目 skills/ 下的上游规范（FastAPI 官方 SKILL 等）
+  agents            预览或更新项目 AGENTS.md
   update            把 fastapi-scaffold 更新到最新版本
   info              显示版本与内置模板位置
 
 示例：
   fastapi-scaffold new ./order-service
   cd order-service
-  fastapi-scaffold add orders --label 订单
+  fastapi-scaffold add --db orders --label 订单
   fastapi-scaffold remove orders --dry-run
   fastapi-scaffold skills
   fastapi-scaffold update
@@ -41,10 +42,10 @@ _EXAMPLES = {
   fastapi-scaffold new ./order-service
   fastapi-scaffold new ./order-service --title "订单服务" --port 18090""",
     "add": """示例（在项目根目录执行）：
-  fastapi-scaffold add orders --label 订单              # 类 Order，表 orders，接口 /api/v1/orders
-  fastapi-scaffold add line_items --label 订单明细      # 类 LineItem，表 line_items
-  fastapi-scaffold add movies --singular movie          # 自动推断成 movy，手动指定
-  fastapi-scaffold add orders --dry-run                 # 只预览，不写文件
+  fastapi-scaffold add amazon_trends                    # 无数据库模块，接口 /api/v1/amazon_trends
+  fastapi-scaffold add --db orders --label 订单         # CRUD 模块，表 orders
+  fastapi-scaffold add --db movies --singular movie      # 自动推断成 movy，手动指定
+  fastapi-scaffold add amazon_trends --dry-run          # 只预览，不写文件
 
 输出第一行会写出推断的单数，不对就加 --singular 重来。""",
     "remove": """示例（在项目根目录执行）：
@@ -56,6 +57,10 @@ _EXAMPLES = {
   fastapi-scaffold skills --check        # 只检查有没有更新，不写文件
   fastapi-scaffold skills --diff         # 显示与上游规范的差异，不写文件
   fastapi-scaffold skills --mirror       # GitHub 访问慢时使用加速源""",
+    "agents": """示例（在项目根目录执行）：
+  fastapi-scaffold agents                # 预览差异
+  fastapi-scaffold agents --check        # 检查是否有更新
+  fastapi-scaffold agents --write        # 用当前 CLI 的规范替换 AGENTS.md""",
     "update": """示例：
   fastapi-scaffold update                # 更新到最新版
   fastapi-scaffold update --check        # 只检查
@@ -127,14 +132,13 @@ def build_parser() -> tuple[
         "--no-lock", action="store_true", help="缺少内置锁文件时也不执行 uv lock"
     )
 
-    add = command(
-        "add", "新增业务模块（实体/DTO/用例/ORM/仓储/路由/迁移/测试）并自动注册"
-    )
+    add = command("add", "新增业务模块（默认无数据库，加 --db 生成 CRUD）")
     add.add_argument(
         "name",
-        help="模块名，用复数、小写字母+下划线，如 orders、line_items。"
-        "它就是表名和接口地址（/api/v1/orders）",
+        help="模块名，用小写字母、数字和下划线，如 amazon_trends、orders。"
+        "它决定接口路径，使用 --db 时也作为表名",
     )
+    add.add_argument("--db", action="store_true", help="生成数据库 CRUD 模块及建表迁移")
     add.add_argument(
         "--label",
         metavar="中文名",
@@ -146,7 +150,7 @@ def build_parser() -> tuple[
         metavar="单数",
         help="手动指定单数，用于类名（Order）和实体文件名（order.py）。"
         "默认按英文规则推断（orders→order、categories→category），"
-        "推断不出（status、news）或推断错（movies→movy）时才需要",
+        "推断不出时，无数据库模块直接使用模块名，CRUD 模块需指定；也可覆盖推断结果",
     )
     add.add_argument(
         "--path",
@@ -241,12 +245,25 @@ def build_parser() -> tuple[
         help="使用加速源下载（默认 gh-proxy.com，也可指定地址），失败时回退直连",
     )
 
+    agents = command("agents", "预览或更新项目 AGENTS.md（使用当前 CLI 的内置规范）")
+    agents.add_argument(
+        "--path", type=Path, default=Path.cwd(), metavar="目录", help="项目根目录"
+    )
+    agents_action = agents.add_mutually_exclusive_group()
+    agents_action.add_argument(
+        "--check", action="store_true", help="仅检查，有差异时退出码为 1"
+    )
+    agents_action.add_argument(
+        "--write", action="store_true", help="应用更新，替换整个 AGENTS.md"
+    )
+
     info = command("info", "显示版本与内置模板位置")
     return parser, {
         "new": new,
         "add": add,
         "remove": remove,
         "skills": skills,
+        "agents": agents,
         "update": update,
         "info": info,
     }
@@ -278,7 +295,8 @@ def _run_new(args: argparse.Namespace) -> int:
         f"  cd {target}\n"
         "  uv sync\n"
         "  uv run python -m src.main\n"
-        "  fastapi-scaffold add orders --label 订单   # 新增业务模块\n"
+        "  fastapi-scaffold add amazon_trends         # 新增无数据库模块\n"
+        "  fastapi-scaffold add --db orders --label 订单   # 新增 CRUD 模块\n"
         "\n数据库 / Redis 默认不使用；需要时在 config.toml 中开启，在 .env 中填写连接地址（见 README.md）\n"
         "LLM 默认关闭。需要时在 config.toml 设置 [llm] enabled = true 并配置模型，在 .env 填写模型密钥。\n"
         "开发规范见 AGENTS.md（AI 编码助手会自动读取）"
@@ -310,12 +328,17 @@ def database_enabled(project: Path) -> bool:
 def _run_add(args: argparse.Namespace) -> int:
     from fastapi_scaffold_cli.module_generator import add_module, build_names
 
-    names = build_names(args.name, args.singular, args.label)
+    names = build_names(args.name, args.singular, args.label, db=args.db)
     result = add_module(
-        args.path.resolve(), names, dry_run=args.dry_run, fmt=not args.no_format
+        args.path.resolve(),
+        names,
+        db=args.db,
+        dry_run=args.dry_run,
+        fmt=not args.no_format,
     )
     print(
-        f"✔ 模块 {names.plural}（类名 {names.pascal}，单数 {names.singular}）"
+        f"✔ 模块 {names.plural}（类名 {names.pascal}，单数 {names.singular}，"
+        f"{'数据库 CRUD' if args.db else '无数据库'}）"
         + ("将生成：" if args.dry_run else "已生成：")
     )
     print("\n  新增文件：")
@@ -326,7 +349,13 @@ def _run_add(args: argparse.Namespace) -> int:
         print(f"    ~ {rel}")
     for note in result.notes:
         print(f"  - {note}")
-    if not args.dry_run:
+    if not args.dry_run and not args.db:
+        print(
+            f"\n接口：GET /api/v1/{names.plural}（公开接口，没有登录校验）。"
+            "请在服务依赖中配置上游地址，并按业务调整 HTTP 适配器。\n"
+            f"测试：uv run pytest tests/test_{names.plural}.py（使用模拟上游）"
+        )
+    if not args.dry_run and args.db:
         print(
             "\n下一步：\n"
             "  uv run pytest   # 样板测试已一并生成（用临时 SQLite，不需要真实数据库）\n"
@@ -436,6 +465,42 @@ def _run_update(args: argparse.Namespace) -> int:
     return 0
 
 
+def _run_agents(args: argparse.Namespace) -> int:
+    from difflib import unified_diff
+
+    from fastapi_scaffold_cli.generator import GenerateError, render_agents
+    from fastapi_scaffold_cli.module_generator import detect_package
+
+    project = args.path.resolve()
+    detect_package(project)
+    path = project / "AGENTS.md"
+    try:
+        exists = path.exists()
+        current = path.read_text(encoding="utf-8") if exists else ""
+        updated = render_agents(project)
+        if exists and current == updated:
+            print("AGENTS.md 已是当前 CLI 内置版本")
+        elif args.check:
+            print("AGENTS.md 与当前 CLI 内置版本有差异")
+            return 1
+        elif args.write:
+            path.write_text(updated, encoding="utf-8", newline="")
+            print(f"已更新 {path}")
+        else:
+            for line in unified_diff(
+                current.splitlines(),
+                updated.splitlines(),
+                fromfile="AGENTS.md（当前项目）",
+                tofile="AGENTS.md（当前 CLI）",
+                lineterm="",
+            ):
+                print(line)
+            print("\n确认差异后可用 fastapi-scaffold agents --write 应用更新")
+    except (OSError, UnicodeError) as exc:
+        raise GenerateError(f"无法读取或更新 {path}：{exc}") from exc
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     # Windows 旧控制台默认 GBK，统一输出 UTF-8 避免中文乱码/报错
     for stream in (sys.stdout, sys.stderr):
@@ -464,6 +529,7 @@ def main(argv: list[str] | None = None) -> int:
         "add": _run_add,
         "remove": _run_remove,
         "skills": _run_skills,
+        "agents": _run_agents,
         "update": _run_update,
     }
     try:

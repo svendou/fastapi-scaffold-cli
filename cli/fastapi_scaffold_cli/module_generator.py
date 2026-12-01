@@ -1,7 +1,7 @@
-"""add：基于内置的 CRUD 样板（scaffold_samples/crud，物品 items）生成业务模块，并注册到现有文件。
+"""add：渲染无数据库模块或 CRUD 模块，并注册到现有文件。
 
 新项目的骨架里没有任何业务模块（没有登录、用户、示例数据），业务模块都由本命令按需生成；
-生成的是不带登录的公开 CRUD 接口，登录与权限由使用者按业务自行加入。
+生成的是公开接口，登录与权限由使用者按业务自行加入。
 
 设计要点
     1. 模块文件由样板做名称替换生成，样板改了生成结果自动同步，不维护第二份模板
@@ -48,6 +48,14 @@ _SAMPLES = (
     ("src/application/use_cases/items.py", "{pkg}/application/use_cases/{p}.py"),
     ("src/infra/db/models/item.py", "{pkg}/infra/db/models/{s}.py"),
     ("src/infra/repositories/items.py", "{pkg}/infra/repositories/{p}.py"),
+    ("src/api/routers/items.py", "{pkg}/api/routers/{p}.py"),
+    ("tests/test_items.py", "tests/test_{p}.py"),
+)
+NO_DB_SAMPLES = (
+    ("src/application/dto/items.py", "{pkg}/application/dto/{p}.py"),
+    ("src/application/ports/items.py", "{pkg}/application/ports/{p}.py"),
+    ("src/application/use_cases/items.py", "{pkg}/application/use_cases/{p}.py"),
+    ("src/infra/adapters/items.py", "{pkg}/infra/adapters/{p}.py"),
     ("src/api/routers/items.py", "{pkg}/api/routers/{p}.py"),
     ("tests/test_items.py", "tests/test_{p}.py"),
 )
@@ -141,7 +149,9 @@ def infer_singular(plural: str) -> str | None:
     return None
 
 
-def build_names(plural: str, singular: str | None, label: str | None) -> ModuleNames:
+def build_names(
+    plural: str, singular: str | None, label: str | None, *, db: bool = True
+) -> ModuleNames:
     if not MODULE_PATTERN.match(plural):
         raise GenerateError(
             "模块名只能用小写字母、数字、下划线，且以字母开头，如 orders、line_items"
@@ -149,10 +159,12 @@ def build_names(plural: str, singular: str | None, label: str | None) -> ModuleN
     if plural in RESERVED_NAMES:
         raise GenerateError(f"模块名 {plural} 与内置模块冲突，请换一个")
     singular = singular or infer_singular(plural)
+    if singular is None and not db:
+        singular = plural
     if singular is None:
         raise GenerateError(
             f"无法推断 {plural} 的单数形式，请用 --singular 指定，"
-            f"如 fastapi-scaffold add {plural} --singular {plural}_item"
+            f"如 fastapi-scaffold add --db {plural} --singular {plural}_item"
         )
     if not MODULE_PATTERN.match(singular):
         raise GenerateError("--singular 只能用小写字母、数字、下划线，且以字母开头")
@@ -465,18 +477,23 @@ def _format_files(project: Path, files: list[str]) -> bool:
 
 
 def add_module(
-    project: Path, names: ModuleNames, *, dry_run: bool = False, fmt: bool = True
+    project: Path,
+    names: ModuleNames,
+    *,
+    db: bool = True,
+    dry_run: bool = False,
+    fmt: bool = True,
 ) -> ModuleResult:
-    pkg = check_project(project)
+    pkg = check_project(project) if db else detect_package(project)
     versions_dir = project / "alembic" / "versions"
 
-    template = find_template_dir()
-    p, s, pascal = names.plural, names.singular, names.pascal
+    template = find_template_dir() / (SAMPLES_ROOT if db else "scaffold_samples/no_db")
+    p, s = names.plural, names.singular
 
     # 1) 新文件：从样板渲染
     created: dict[str, str] = {}
-    for sample_rel, target_pattern in _SAMPLES:
-        sample = template / SAMPLES_ROOT / sample_rel
+    for sample_rel, target_pattern in _SAMPLES if db else NO_DB_SAMPLES:
+        sample = template / sample_rel
         if not sample.is_file():
             raise GenerateError(
                 f"内置模板缺少样板文件 {sample_rel}，请升级 fastapi-scaffold"
@@ -486,18 +503,52 @@ def add_module(
         )
 
     # 2) 迁移文件
-    revision = uuid.uuid4().hex[:12]
-    migration_rel = f"alembic/versions/{date.today():%Y%m%d}_{revision}_add_{p}.py"
-    created[migration_rel] = render_migration(
-        names, revision, find_alembic_head(versions_dir)
-    )
+    migration_rel = None
+    if db:
+        revision = uuid.uuid4().hex[:12]
+        migration_rel = f"alembic/versions/{date.today():%Y%m%d}_{revision}_add_{p}.py"
+        created[migration_rel] = render_migration(
+            names, revision, find_alembic_head(versions_dir)
+        )
 
     conflicts = [rel for rel in created if (project / rel).exists()]
     if conflicts:
         raise GenerateError(f"模块 {p} 已存在，文件冲突：{', '.join(conflicts)}")
 
+    edits = _register_service_and_router(project, pkg, names, db=db)
+    if db:
+        edits.update(_register_crud(project, pkg, names, template))
+
+    result = ModuleResult(created=sorted(created), modified=sorted(edits))
+    if dry_run:
+        result.notes.append("dry-run：未写入任何文件")
+        return result
+
+    # 全部校验通过后写盘。
+    for rel_path, content in created.items():
+        _write(project / rel_path, _TextFile(content, "\n"))
+    for rel_path, file in edits.items():
+        _write(project / rel_path, file)
+
+    if fmt:
+        result.notes.append(
+            "已用 ruff 整理 import 与格式"
+            if _format_files(project, [*result.created, *result.modified])
+            else "未能运行 ruff（请先 uv sync），请稍后执行 uv run ruff check --fix . && uv run ruff format ."
+        )
+    if migration_rel:
+        result.notes.append(
+            f"迁移文件 {migration_rel} 是按样板表结构手写的：改了模型字段后请用 alembic revision --autogenerate 另起一个迁移"
+        )
+    return result
+
+
+def _register_crud(
+    project: Path, pkg: str, names: ModuleNames, template: Path
+) -> dict[str, _TextFile]:
+    p, s, pascal = names.plural, names.singular, names.pascal
     # 3) 修改已有文件：仓储协议、UoW、依赖、路由、模型注册表
-    protocol_file = template / SAMPLES_ROOT / "protocol.py"
+    protocol_file = template / "protocol.py"
     protocol_source = (
         protocol_file.read_text(encoding="utf-8") if protocol_file.is_file() else ""
     )
@@ -513,8 +564,6 @@ def add_module(
         for rel in (
             f"{pkg}/application/ports/repositories.py",
             f"{pkg}/infra/db/unit_of_work.py",
-            f"{pkg}/api/dependencies.py",
-            f"{pkg}/api/router.py",
             f"{pkg}/infra/db/models/__init__.py",
         )
     }
@@ -557,33 +606,6 @@ def add_module(
         ),
     )
 
-    rel = f"{pkg}/api/dependencies.py"
-    service_lines = [
-        f"async def get_{s}_service(uow: UoWDep) -> {pascal}Service:",
-        f"    return {pascal}Service(uow)",
-        "",
-        "",
-        f"{pascal}ServiceDep = Annotated[{pascal}Service, Depends(get_{s}_service)]",
-        "",
-        "",
-    ]
-    edit(
-        rel,
-        lambda t: insert_import(
-            t, f"from {pkg}.application.use_cases.{p} import {pascal}Service"
-        ),
-    )
-    edit(rel, lambda t: insert_before_anchor(t, ANCHOR_SERVICES, service_lines, rel))
-
-    rel = f"{pkg}/api/router.py"
-    edit(rel, lambda t: add_name_to_import(t, f"{pkg}.api.routers", p))
-    edit(
-        rel,
-        lambda t: insert_before_anchor(
-            t, ANCHOR_ROUTERS, [f"api_router.include_router({p}.router)"], rel
-        ),
-    )
-
     rel = f"{pkg}/infra/db/models/__init__.py"
     edit(
         rel,
@@ -591,26 +613,52 @@ def add_module(
             t, f"from {pkg}.infra.db.models.{s} import {pascal}Model  # noqa: F401"
         ),
     )
+    return edits
 
-    result = ModuleResult(created=sorted(created), modified=sorted(edits))
-    if dry_run:
-        result.notes.append("dry-run：未写入任何文件")
-        return result
 
-    # 4) 全部校验通过，统一写盘
-    for rel_path, content in created.items():
-        _write(project / rel_path, _TextFile(content, "\n"))
-    for rel_path, file in edits.items():
-        _write(project / rel_path, file)
+def _register_service_and_router(
+    project: Path, pkg: str, names: ModuleNames, *, db: bool
+) -> dict[str, _TextFile]:
+    p, s, pascal = names.plural, names.singular, names.pascal
+    rel = f"{pkg}/api/dependencies.py"
+    path = project / rel
+    if not path.is_file():
+        raise GenerateError(f"项目缺少 {rel}，无法注册服务依赖")
+    dependencies = _read(path)
+    route_rel = f"{pkg}/api/router.py"
+    router = _read(project / route_rel)
 
-    py_files = [f for f in (*result.created, *result.modified) if f.endswith(".py")]
-    if fmt:
-        result.notes.append(
-            "已用 ruff 整理 import 与格式"
-            if _format_files(project, py_files)
-            else "未能运行 ruff（请先 uv sync），请稍后执行 uv run ruff check --fix . && uv run ruff format ."
+    parameter = "uow: UoWDep" if db else "client: HttpClientDep"
+    reader = "uow" if db else f"Http{pascal}Reader(client)"
+    if not db:
+        dependencies.text = insert_import(
+            dependencies.text,
+            f"from {pkg}.infra.adapters.{p} import Http{pascal}Reader",
         )
-    result.notes.append(
-        f"迁移文件 {migration_rel} 是按样板表结构手写的：改了模型字段后请用 alembic revision --autogenerate 另起一个迁移"
+    service_lines = [
+        f"async def get_{s}_service({parameter}) -> {pascal}Service:",
+        f"    return {pascal}Service({reader})",
+        "",
+        "",
+        f"{pascal}ServiceDep = Annotated[{pascal}Service, Depends(get_{s}_service)]",
+        "",
+        "",
+    ]
+    dependencies.text = insert_import(
+        dependencies.text,
+        f"from {pkg}.application.use_cases.{p} import {pascal}Service",
     )
-    return result
+    if re.search(rf"^async def get_{s}_service\(", dependencies.text, re.M):
+        raise GenerateError(f"服务依赖 get_{s}_service 已存在，请指定不同的 --singular")
+    dependencies.text = insert_before_anchor(
+        dependencies.text, ANCHOR_SERVICES, service_lines, rel
+    )
+
+    router.text = add_name_to_import(router.text, f"{pkg}.api.routers", p)
+    router.text = insert_before_anchor(
+        router.text,
+        ANCHOR_ROUTERS,
+        [f"api_router.include_router({p}.router)"],
+        route_rel,
+    )
+    return {rel: dependencies, route_rel: router}

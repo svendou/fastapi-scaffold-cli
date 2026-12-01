@@ -87,7 +87,7 @@ main() {
         case "$arg" in
             uninstall) do_uninstall=1 ;;
             --mirror) [ -n "$mirror" ] || mirror=1 ;;
-            *) fail "未知参数：$arg（可用：--mirror  uninstall）" ;;
+            *) fail "未知参数：${arg}（可用：--mirror  uninstall）" ;;
         esac
     done
     if [ "$do_uninstall" = "1" ]; then
@@ -100,7 +100,7 @@ main() {
     case "$os" in
         Linux) os=linux ;;
         Darwin) os=macos ;;
-        *) fail "不支持的系统：$os（Windows 请使用 install.ps1）" ;;
+        *) fail "不支持的系统：${os}（Windows 请使用 install.ps1）" ;;
     esac
     case "$arch" in
         x86_64 | amd64) arch=x64 ;;
@@ -127,7 +127,7 @@ main() {
     elif [ -n "$mirror" ]; then
         case "$mirror" in 1 | true | yes) mirror="$DEFAULT_MIRROR" ;; esac
         mirror="${mirror%/}"
-        say "使用加速源：$mirror（失败时自动回退直连 GitHub）"
+        say "使用加速源：${mirror}（失败时自动回退直连 GitHub）"
         bases="$mirror/$direct $direct"
         # 校验文件很小，优先直连 GitHub 获取：这样即使程序文件经过第三方加速源，也能发现被篡改
         sums_bases="$direct $mirror/$direct"
@@ -169,7 +169,7 @@ main() {
     if ! { mkdir -p "$dir" 2>/dev/null && [ -w "$dir" ]; }; then
         if command -v sudo >/dev/null 2>&1; then
             use_sudo="sudo"
-            say "需要管理员权限安装到 $dir，可能会提示输入密码 ..."
+            say "需要管理员权限安装到 ${dir}，可能会提示输入密码 ..."
         elif [ -z "${FASTAPI_SCAFFOLD_INSTALL_DIR:-}" ]; then
             dir="$HOME/.local/bin"
             mkdir -p "$dir" || fail "无法创建 $dir"

@@ -29,6 +29,39 @@ def project(tmp_path: Path) -> Path:
     return target
 
 
+def test_cli_add_and_remove_no_db(
+    project: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    db_file = project / "src/infra/db/unit_of_work.py"
+    db_before = db_file.read_bytes()
+    router = project / "src/api/router.py"
+    dependencies = project / "src/api/dependencies.py"
+    before = router.read_bytes(), dependencies.read_bytes()
+    args = ["status", "--path", str(project), "--no-format"]
+
+    assert main(["add", *args, "--dry-run"]) == 0
+    assert "无数据库" in capsys.readouterr().out
+    assert (router.read_bytes(), dependencies.read_bytes()) == before
+
+    assert main(["add", *args]) == 0
+    assert db_file.read_bytes() == db_before
+    assert not list((project / "alembic/versions").glob("*.py"))
+    assert "HttpStatusReader(client)" in dependencies.read_text(encoding="utf-8")
+    paths = [
+        project / relative
+        for relative in (
+            "src/api/routers/status.py",
+            "src/application/ports/status.py",
+            "src/infra/adapters/status.py",
+        )
+    ]
+    assert all(path.is_file() for path in paths)
+
+    assert main(["remove", *args, "--yes"]) == 0
+    assert all(not path.exists() for path in paths)
+    assert (router.read_bytes(), dependencies.read_bytes()) == before
+
+
 def _snapshot(root: Path) -> dict[str, str]:
     return {
         p.relative_to(root).as_posix(): hashlib.sha256(p.read_bytes()).hexdigest()

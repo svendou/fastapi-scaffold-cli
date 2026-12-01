@@ -69,12 +69,17 @@ jobs:
           test ! -e "$RUNNER_TEMP/smoke-api/.env.example"
           test -f "$RUNNER_TEMP/smoke-api/uv.lock"
           # add / remove 依赖打包进可执行文件的 items 样板，需要实际跑一遍
-          "$exe" add orders --path "$RUNNER_TEMP/smoke-api" --no-format
+          "$exe" add --db orders --path "$RUNNER_TEMP/smoke-api" --no-format
           test -f "$RUNNER_TEMP/smoke-api/src/api/routers/orders.py"
           grep -q "orders.router" "$RUNNER_TEMP/smoke-api/src/api/router.py"
           "$exe" remove orders --path "$RUNNER_TEMP/smoke-api" --yes --purge-migration --no-format
           test ! -e "$RUNNER_TEMP/smoke-api/src/api/routers/orders.py"
           ! grep -q "orders" "$RUNNER_TEMP/smoke-api/src/api/router.py"
+          "$exe" add amazon_trends --path "$RUNNER_TEMP/smoke-api" --no-format
+          test -f "$RUNNER_TEMP/smoke-api/src/infra/adapters/amazon_trends.py"
+          "$exe" agents --path "$RUNNER_TEMP/smoke-api" --check
+          "$exe" remove amazon_trends --path "$RUNNER_TEMP/smoke-api" --yes --no-format
+          test ! -e "$RUNNER_TEMP/smoke-api/src/infra/adapters/amazon_trends.py"
           # 不带参数时列出命令，不报错
           "$exe" | grep -q "remove"
 
@@ -100,7 +105,7 @@ jobs:
           python - <<'EOF'
           import glob, sys, zipfile
           names = zipfile.ZipFile(glob.glob("out/*.whl")[0]).namelist()
-          need = ("template/src/main.py", "template/scaffold_samples/crud/protocol.py")
+          need = ("template/src/main.py", "template/scaffold_samples/crud/protocol.py", "template/scaffold_samples/no_db/tests/test_items.py")
           missing = [n for n in need if not any(x.endswith(n) for x in names)]
           sys.exit(f"wheel 缺少文件: {missing}" if missing else 0)
           EOF
@@ -124,8 +129,9 @@ jobs:
           cd "$RUNNER_TEMP/e2e-api"
           uv lock --check --offline
           uv sync --locked
-          uv run --project "$GITHUB_WORKSPACE/cli" fastapi-scaffold add orders --label 订单
-          uv run --project "$GITHUB_WORKSPACE/cli" fastapi-scaffold add line_items --singular line_item
+          uv run --project "$GITHUB_WORKSPACE/cli" fastapi-scaffold add --db orders --label 订单
+          uv run --project "$GITHUB_WORKSPACE/cli" fastapi-scaffold add --db line_items --singular line_item
+          uv run --project "$GITHUB_WORKSPACE/cli" fastapi-scaffold add amazon_trends
       - name: lint / 测试 / 迁移
         run: |
           cd "$RUNNER_TEMP/e2e-api"
