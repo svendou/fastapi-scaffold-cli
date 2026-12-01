@@ -21,7 +21,7 @@ def test_generate_project(tmp_path: Path) -> None:
     target = tmp_path / "order-service"
     generate(_opts(target))
 
-    assert (target / "app" / "main.py").is_file()
+    assert (target / "src" / "main.py").is_file()
     assert (target / "AGENTS.md").is_file()
     assert (target / ".gitattributes").is_file()
     # 脚手架自身的文件不进入新项目

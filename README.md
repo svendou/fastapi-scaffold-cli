@@ -141,7 +141,7 @@ fastapi-scaffold new ./order-service --title "订单服务" --port 18090
 ```bash
 cd order-service
 uv sync
-uv run python -m app.main                # http://localhost:18089/docs
+uv run python -m src.main                # http://localhost:18089/docs
 ```
 
 需要数据库 / Redis 时（默认都关闭，关闭时完全不连接）：
@@ -181,6 +181,8 @@ fastapi-scaffold add orders --dry-run               # 只预览，不写文件
 一条命令生成 8 个文件（实体 / DTO / 用例 / ORM 模型 / 仓储 / 路由 / 建表迁移 / 测试），
 并自动注册到路由、仓储协议、UnitOfWork、依赖注入和模型表。新文件由模板里的 `items` 样板渲染而来。
 单数形式按英文规则推断（`categories → category`），推断不了或不对时用 `--singular` 指定。
+
+每个参数做什么、默认值、什么时候用：执行 `fastapi-scaffold add --help` 查看，或看生成项目里 `AGENTS.md` 的第 4.0 节。
 
 ### 删除业务模块：remove
 
@@ -246,30 +248,7 @@ AGENTS.md 同时包含项目的架构与开发规范，所以 AI 生成的代码
 模板里的项目名占位符是 `fastapi-app` / `FastAPI App`，生成时会被替换成你的项目名；
 命令名 `fastapi-scaffold` 与此无关，不会被替换。
 
-## 5. 发布新版本
-
-版本号按 `主.次.修订` 递增，日常修改只加修订号（如 `0.2.0 → 0.2.1`）：
-
-```bash
-# 1. 修改 cli/fastapi_scaffold_cli/__init__.py 中的 __version__，如 0.2.1
-# 2. 提交推送后打同名标签
-git tag cli-v0.2.1 && git push origin cli-v0.2.1
-```
-
-标签与 `__version__` 不一致时，发布任务会失败，不会发布错误的版本。
-
-流水线会产出并上传：
-
-```
-fastapi-scaffold-cli-linux-x64          fastapi-scaffold-cli-linux-arm64（私有仓库可能没有）
-fastapi-scaffold-cli-macos-arm64        fastapi-scaffold-cli-windows-x64.exe
-fastapi-scaffold-cli-*.whl / *.tar.gz   SHA256SUMS.txt
-VERSION.txt（供 fastapi-scaffold update 读取最新版本号）
-```
-
-`install.sh` / `install.ps1` 按这些文件名和 `SHA256SUMS.txt` 下载并校验，改名需要同步修改两个脚本。
-
-## 6. 维护模板
+## 5. 维护模板
 
 ```bash
 uv sync && uv run pytest                         # 模板项目测试（SQLite，无需外部服务）

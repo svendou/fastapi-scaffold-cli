@@ -40,7 +40,7 @@ def find_template_dir() -> Path:
     candidates.append(package_dir / "template")
     candidates.append(package_dir.parents[1])  # cli/fastapi_scaffold_cli → 仓库根目录
     for candidate in candidates:
-        if (candidate / "app" / "main.py").is_file() and (
+        if (candidate / "src" / "main.py").is_file() and (
             candidate / "AGENTS.md"
         ).is_file():
             return candidate
@@ -99,7 +99,7 @@ def _write_readme(opts: ProjectOptions) -> None:
 
 ```bash
 uv sync
-uv run python -m app.main
+uv run python -m src.main
 ```
 
 - 接口文档：http://localhost:{opts.port}/docs

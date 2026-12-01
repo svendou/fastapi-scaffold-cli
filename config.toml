@@ -75,7 +75,24 @@ max_jobs = 10
 job_timeout_seconds = 300
 keep_result_seconds = 3600
 
+# ---- 大模型：可配置多个，代码里用 model_name 选择（llm.chat(messages, model_name="qwen")）
+#   每个模型一段 [llm.models.<名称>]：model 是服务商的模型 ID，base_url 是 OpenAI 兼容接口地址
+#   密钥不写在这里，放 .env：LLM__MODELS__<名称大写>__API_KEY=sk-xxx
+#   名称建议只用小写字母、数字、下划线（环境变量名里不能有 - 和 .）
 [llm]
-base_url = "https://api.openai.com/v1"
-default_model = "gpt-4o-mini"
-timeout_seconds = 120
+default = ""                      # 不传 model_name 时使用的模型名称；留空则调用时必须指定
+timeout_seconds = 120             # 默认超时（秒），单个模型可用 timeout_seconds 覆盖
+
+# 示例：取消注释并按需修改，可以添加任意多个
+# [llm.models.qwen]
+# model = "qwen-max"
+# base_url = "https://dashscope.aliyuncs.com/compatible-mode/v1"
+#
+# [llm.models.deepseek]
+# model = "deepseek-chat"
+# base_url = "https://api.deepseek.com/v1"
+#
+# [llm.models.gpt]
+# model = "gpt-4o-mini"
+# base_url = "https://api.openai.com/v1"
+# timeout_seconds = 300

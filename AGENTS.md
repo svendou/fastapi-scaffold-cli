@@ -60,9 +60,9 @@ python scripts/check_skills.py --update  # 同步本文件后刷新哈希与快�
 
 ```
 fastapi-app/
-├── app/
+├── src/
 │   ├── main.py                 # create_app() 装配 + main() 按配置启动 uvicorn
-│   ├── healthcheck.py          # 容器健康检查：python -m app.healthcheck [--ready]
+│   ├── healthcheck.py          # 容器健康检查：python -m src.healthcheck [--ready]
 │   ├── config/                 # settings.py（分层配置）· logging.py（loguru + request_id）
 │   ├── domain/entities/        # user.py · item.py（dataclass 实体）
 │   ├── application/
@@ -132,22 +132,77 @@ RequestContextMiddleware   生成/透传 X-Request-ID，访问日志，未捕获
 > **AI 请读这一节。** 用户说“新增模块 / 资源 / CRUD 接口 / 数据表”时，**用 `fastapi-scaffold add` 生成**，
 > 不要手写它能生成的文件；生成之后再按业务修改。用户要删掉一个用 `add` 加的模块时，**用 `fastapi-scaffold remove`**（见 4.5）。
 >
-> 只输入 `fastapi-scaffold` 会列出全部命令；只输入 `fastapi-scaffold add` 这类命令名会列出它的参数和示例。
+> 只输入 `fastapi-scaffold` 会列出全部命令；只输入 `fastapi-scaffold add` 这类命令名、或加 `--help`，会列出它的参数和示例。
+
+### 4.0 命令与参数详解
+
+**通用**
+
+| 写法 | 作用 |
+|------|------|
+| `fastapi-scaffold` | 不带任何参数：列出全部命令和常用示例 |
+| `fastapi-scaffold <命令> --help`（或 `-h`） | 显示该命令每个参数的说明和示例 |
+| `fastapi-scaffold new` / `add` / `remove` | 这三个命令不带参数时，等同于 `--help` |
+| `fastapi-scaffold -V`（或 `--version`） | 显示版本号 |
+
+**`new <目录>`：创建新项目**（在项目目录之外执行）
+
+| 参数 | 作用 | 默认 | 什么时候用 |
+|------|------|------|-----------|
+| `<目录>` | 新项目所在目录，不存在会自动创建；目录名即默认项目名 | 必填 | 每次都要 |
+| `--name 项目名` | 项目名，只能用小写字母、数字、连字符，以字母开头；写进 `pyproject.toml`、compose、镜像名 | 目录名（下划线转为连字符） | 目录名不适合当项目名时，如目录叫 `My_API` |
+| `--title 展示名` | 给人看的名称，写进 `config.toml` 的 `[app] name`（接口文档标题）和 README | 由项目名生成，如 `order-service` → `Order Service` | 想用中文标题时，如 `--title "订单服务"` |
+| `--port 端口` | 服务端口，写进 `config.toml`、Dockerfile、compose | `18089` | 同一台机器跑多个服务、避免端口冲突时 |
+| `--force` | 目标目录不为空时仍然写入（同名文件会被覆盖） | 不覆盖，目录非空直接报错 | **只在用户明确同意覆盖时**使用 |
+| `--no-git` | 不执行 `git init` | 会初始化 git 并暂存全部文件（不提交） | 项目要放进已有仓库的子目录时 |
+| `--no-lock` | 不执行 `uv lock` | 会生成 `uv.lock` | 本机没装 uv 或离线时 |
+
+**`add <模块名>`：新增业务模块**（在项目根目录执行）
+
+| 参数 | 作用 | 默认 | 什么时候用 |
+|------|------|------|-----------|
+| `<模块名>` | **复数**、小写字母 + 下划线，如 `orders`、`line_items`。它就是表名、接口地址（`/api/v1/orders`）和部分文件名 | 必填 | 每次都要 |
+| `--label 中文名` | 模块的中文名称。用在接口文档分组、接口说明（“分页查询我的订单”）、错误提示（“订单不存在”）、字段说明和文件注释里 | 用英文单数名，文案会变成“order不存在” | **建议每次都写** |
+| `--singular 单数` | 单数形式，用于类名（`Order`、`OrderService`）和实体文件名（`order.py`） | 按英文规则从模块名推断：`orders→order`、`categories→category`、`addresses→address` | 推断不出（`status`、`news`，会直接报错）或推断错（`movies` 会推成 `movy`）时 |
+| `--path 目录` | 项目根目录（包含 `src/` 和 `alembic/` 的目录） | 当前目录 | 不在项目根目录执行时 |
+| `--dry-run` | 只预览：列出将要生成和修改的文件，不写入任何内容 | 直接生成 | 不确定参数是否正确时，**先预览一遍**；输出第一行会写出推断的单数 |
+| `--no-format` | 生成后不调用 ruff 整理 import 顺序和格式 | 会整理（需要先 `uv sync`，没装好时自动跳过并提示） | 一般不用 |
+
+**`remove <模块名>`：删除 `add` 生成的模块**（在项目根目录执行）
+
+| 参数 | 作用 | 默认 | 什么时候用 |
+|------|------|------|-----------|
+| `<模块名>` | 与 `add` 时相同的模块名，如 `orders` | 必填 | 每次都要 |
+| `--singular 单数` | 单数形式 | 从模块代码中自动读取 | 一般不用；代码被大改、读不出来时 |
+| `--path 目录` | 项目根目录 | 当前目录 | 不在项目根目录执行时 |
+| `--dry-run` | 只预览：列出将要删除的文件、撤销的注册、找不到而跳过的部分，不改动任何内容 | 直接执行 | **删除前先预览**，并把结果给用户确认 |
+| `-y` / `--yes` | 不询问直接执行 | 列出改动后要求输入 `y` 确认 | 用户已确认后；**AI 的终端是非交互环境，必须加**，否则直接报错且不删除任何东西 |
+| `--purge-migration` | 连同建表迁移文件一起删除 | 保留建表迁移 | 只在模块刚 `add`、迁移从未在任何数据库执行过时；它必须是当前最新迁移，否则拒绝执行 |
+| `--no-format` | 删除后不调用 ruff 整理被修改文件 | 会整理 | 一般不用 |
+
+**`update`：更新 fastapi-scaffold 自身**
+
+| 参数 | 作用 | 默认 | 什么时候用 |
+|------|------|------|-----------|
+| （无参数） | 下载最新版本、校验 SHA-256、试运行通过后替换当前程序 | — | 日常更新 |
+| `--check` | 只检查有没有新版本，不下载 | — | 想先看看版本时 |
+| `--mirror [地址]` | 通过加速源下载；不写地址时用默认加速源 `gh-proxy.com`，失败会自动回退直连 | 直连 GitHub | GitHub 访问慢或连不上时 |
+| `--to 版本` | 安装指定版本，如 `0.2.0`，可以降级 | 最新版 | 新版本有问题需要回退时 |
+| `--force` | 版本相同也重新下载安装 | 版本相同时跳过 | 程序文件损坏时 |
+
+- macOS / Linux 装在 `/usr/local/bin` 时普通用户没有写权限，用 `sudo fastapi-scaffold update`
+- 通过 `uv tool install` 安装的不能自更新，命令会提示改用 `uv tool install --force ...`
+
+**`info`**：显示版本号和内置模板位置，没有参数。
 
 ### 4.1 新增业务模块（最常用）
 
 在**项目根目录**执行，AI 按下面的顺序做：
 
 1. **确认工具已安装**：`fastapi-scaffold --version`。没有则按 4.6 安装（先征得用户同意）。
-2. **确定参数**（用户没说的自己决定，不要反复追问）：
-
-   | 参数 | 说明 |
-   |------|------|
-   | `<模块名>` | **复数、小写下划线**，如 `orders`、`line_items`（也是表名和接口前缀） |
-   | `--label` | 中文名，如 `订单`，用于文案和 docstring；默认用单数英文名 |
-   | `--singular` | 单数形式。按英文规则推断（`categories → category`），推断不了（如 `status`）或不对（`movies` 会推成 `movy`）时必须指定 |
-   | `--dry-run` | 只检查并列出变更，不写文件 |
-   | `--no-format` | 不调用 ruff 整理格式 |
+2. **确定参数**（每个参数的含义见 4.0；用户没说的自己决定，不要反复追问）：
+   - 模块名用**复数**；`--label` 用用户说的中文名（用户说“加一个订单模块” → `orders --label 订单`）
+   - 名字是 `status`、`news` 这类推断不出单数的词，或 `movies` 这类会推断错的词，加 `--singular`
 
 3. **执行**（不确定时先加 `--dry-run` 预览一次）：
 
@@ -168,17 +223,17 @@ RequestContextMiddleware   生成/透传 X-Request-ID，访问日志，未捕获
 
 | 文件 | 内容 |
 |------|------|
-| `app/domain/entities/order.py` | 领域实体 |
-| `app/application/dto/orders.py` | `OrderCreate` / `OrderUpdate` / `OrderOut` |
-| `app/application/use_cases/orders.py` | `OrderService`：CRUD、读缓存、归属校验 |
-| `app/infra/db/models/order.py` | ORM 模型 `OrderModel` |
-| `app/infra/repositories/orders.py` | `SqlOrderRepository`（ORM 与实体互转） |
-| `app/api/routers/orders.py` | 路由 `/api/v1/orders`（需登录，带 `summary` + `description`） |
+| `src/domain/entities/order.py` | 领域实体 |
+| `src/application/dto/orders.py` | `OrderCreate` / `OrderUpdate` / `OrderOut` |
+| `src/application/use_cases/orders.py` | `OrderService`：CRUD、读缓存、归属校验 |
+| `src/infra/db/models/order.py` | ORM 模型 `OrderModel` |
+| `src/infra/repositories/orders.py` | `SqlOrderRepository`（ORM 与实体互转） |
+| `src/api/routers/orders.py` | 路由 `/api/v1/orders`（需登录，带 `summary` + `description`） |
 | `alembic/versions/日期_修订号_add_orders.py` | 建表迁移，接在当前 alembic head 之后 |
 | `tests/test_orders.py` | 样板测试（正常流程、未登录、越权、分页） |
 
-并自动注册到 5 个已有文件：`app/api/router.py`（include 路由）、`app/application/ports/repositories.py`（仓储协议 + UnitOfWork 属性）、
-`app/infra/db/unit_of_work.py`、`app/api/dependencies.py`（`OrderServiceDep`）、`app/infra/db/models/__init__.py`。
+并自动注册到 5 个已有文件：`src/api/router.py`（include 路由）、`src/application/ports/repositories.py`（仓储协议 + UnitOfWork 属性）、
+`src/infra/db/unit_of_work.py`、`src/api/dependencies.py`（`OrderServiceDep`）、`src/infra/db/models/__init__.py`。
 这些文件由模板里的 `items` 样板渲染而来。
 
 ### 4.3 生成之后必须做（AI 的工作）
@@ -268,14 +323,14 @@ fastapi-scaffold new ./order-service --title "订单服务" --port 18090
 | `--no-git` / `--no-lock` | 不初始化 git / 不执行 `uv lock` | |
 
 会复制模板、替换项目名和端口、生成带**随机密钥**的 `.env`（不要打印、不要提交）、执行 `uv lock`、`git init`。
-然后 `cd` 进去执行 `uv sync`、`uv run python -m app.main` 即可启动。数据库和 Redis 默认不使用，需要时按第 5 节“数据库与 Redis”配置连接地址。
+然后 `cd` 进去执行 `uv sync`、`uv run python -m src.main` 即可启动。数据库和 Redis 默认不使用，需要时按第 5 节“数据库与 Redis”配置连接地址。
 
 ### 4.8 常见报错
 
 | 报错 | 处理 |
 |------|------|
 | 无法推断单数形式 | 加 `--singular xxx` |
-| 不是 fastapi-scaffold 生成的项目 | `cd` 到项目根目录（有 `app/main.py` 和 `alembic/`）再执行 |
+| 不是 fastapi-scaffold 生成的项目 | `cd` 到项目根目录（有 `src/main.py` 和 `alembic/`）再执行 |
 | 找不到注册锚点 | 恢复被删除的 `# [scaffold:xxx]` 注释，或按 4.9 手动注册 |
 | 模块已存在，文件冲突 | 换模块名；不要覆盖 |
 | 未能运行 ruff | 先 `uv sync`，再 `uv run ruff check --fix . && uv run ruff format .` |
@@ -289,15 +344,15 @@ fastapi-scaffold new ./order-service --title "订单服务" --port 18090
 
 | 步骤 | 文件 | 内容 |
 |-----|------|------|
-| 1 | `app/domain/entities/order.py` | `@dataclass(slots=True, kw_only=True) class Order` |
-| 2 | `app/application/ports/repositories.py` | 新增 `OrderRepository` 协议，并在 `UnitOfWork` 协议加 `orders` |
-| 3 | `app/application/dto/orders.py` | `OrderCreate` / `OrderUpdate` / `OrderOut(from_attributes=True)` |
-| 4 | `app/application/use_cases/orders.py` | `OrderService(uow, ...)`，写操作后 `await uow.commit()` |
-| 5 | `app/infra/db/models/order.py` + `models/__init__.py` | `OrderModel(TimestampMixin, Base)` 并在注册表导入 |
-| 6 | `app/infra/repositories/orders.py` | `SqlOrderRepository(SqlRepository)` + `_to_entity()` |
-| 7 | `app/infra/db/unit_of_work.py` | `self.orders = SqlOrderRepository(session)` |
-| 8 | `app/api/dependencies.py` | `get_order_service` + `OrderServiceDep` |
-| 9 | `app/api/routers/orders.py` + `app/api/router.py` | 路由并 include；每个接口写 `summary` + `description`（第 6 节第 13 条） |
+| 1 | `src/domain/entities/order.py` | `@dataclass(slots=True, kw_only=True) class Order` |
+| 2 | `src/application/ports/repositories.py` | 新增 `OrderRepository` 协议，并在 `UnitOfWork` 协议加 `orders` |
+| 3 | `src/application/dto/orders.py` | `OrderCreate` / `OrderUpdate` / `OrderOut(from_attributes=True)` |
+| 4 | `src/application/use_cases/orders.py` | `OrderService(uow, ...)`，写操作后 `await uow.commit()` |
+| 5 | `src/infra/db/models/order.py` + `models/__init__.py` | `OrderModel(TimestampMixin, Base)` 并在注册表导入 |
+| 6 | `src/infra/repositories/orders.py` | `SqlOrderRepository(SqlRepository)` + `_to_entity()` |
+| 7 | `src/infra/db/unit_of_work.py` | `self.orders = SqlOrderRepository(session)` |
+| 8 | `src/api/dependencies.py` | `get_order_service` + `OrderServiceDep` |
+| 9 | `src/api/routers/orders.py` + `src/api/router.py` | 路由并 include；每个接口写 `summary` + `description`（第 6 节第 13 条） |
 | 10 | 迁移 | `uv run alembic revision --autogenerate -m "add orders"`，**人工检查**后 `upgrade head` |
 | 11 | `tests/test_orders.py` | 至少覆盖：正常流程、未登录 401、越权访问 404、参数校验 422 |
 
@@ -325,6 +380,41 @@ fastapi-scaffold new ./order-service --title "订单服务" --port 18090
 **阻塞操作**：async 函数内禁止阻塞 I/O 与 CPU 密集计算（如 bcrypt），使用 `anyio.to_thread.run_sync` 或改用 `def` 路由。
 
 **出站 HTTP**：只用注入的 `HttpClientDep`（共享连接池），外部异常转换为 `IntegrationError`。
+
+**大模型（LLM）**：可以同时配置多个模型（通义、DeepSeek、GPT……），调用时用名称选择。
+
+- 配置：`config.toml` 中每个模型一段 `[llm.models.<名称>]`，写 `model`（服务商的模型 ID）和 `base_url`（OpenAI 兼容接口地址），
+  可选 `timeout_seconds`；`[llm] default` 指定不传名称时用哪个（留空则调用时必须指定）
+- 密钥：放 `.env`，变量名 `LLM__MODELS__<名称大写>__API_KEY`，如 `LLM__MODELS__QWEN__API_KEY=sk-xxx`
+- 名称只用小写字母、数字、下划线（环境变量名里不能有 `-` 和 `.`）
+
+```toml
+[llm]
+default = "qwen"
+
+[llm.models.qwen]
+model = "qwen-max"
+base_url = "https://dashscope.aliyuncs.com/compatible-mode/v1"
+
+[llm.models.gpt]
+model = "gpt-4o-mini"
+base_url = "https://api.openai.com/v1"
+```
+
+- 使用：路由注入 `LanguageModelDep`，或用例通过构造函数接收 `LanguageModel` 端口（业务层不直接 import 适配器）：
+
+```python
+messages = [{"role": "user", "content": "你好"}]
+
+# 不传 model_name：用 [llm] default 指定的模型
+reply = await llm.chat(messages)
+
+# 指定模型：名称就是 config.toml 里的 [llm.models.<名称>]
+reply = await llm.chat(messages, model_name="gpt")
+```
+
+- 错误：名称不存在 → `InvalidInputError`（提示里列出已配置的模型）；没配置任何模型或缺少密钥 → `FeatureDisabledError`（提示要设置的变量名）；
+  调用失败 → `IntegrationError`
 
 **配置**：优先级 `环境变量 > .env > config.toml > 代码默认值`；嵌套用双下划线（`SERVER__PORT`）。密钥只放 `.env`，类型用 `SecretStr`。`APP__ENV=prod` 时启动校验密钥强度、禁止 CORS `*`、关闭 `/docs`。
 
@@ -414,7 +504,7 @@ fastapi-scaffold new ./order-service --title "订单服务" --port 18090
 ```
 
 - 镜像两阶段构建：`astral/uv` 安装依赖 → `python:3.11-slim-trixie` 运行，非 root、只读根文件系统
-- uvicorn 参数（workers、`limit_max_requests` 回收内存、优雅关闭等）全部来自 `settings.server`，本地 `python -m app.main` 与容器完全一致
+- uvicorn 参数（workers、`limit_max_requests` 回收内存、优雅关闭等）全部来自 `settings.server`，本地 `python -m src.main` 与容器完全一致
 - 防内存膨胀：`limit_max_requests` 定期重启 worker、`MALLOC_ARENA_MAX=2`、compose `mem_limit`
 - 后台任务 `worker` 容器默认不部署；开启 Redis 后在 `.env` 设置 `COMPOSE_PROFILES=worker`，`deploy.sh` 会一并部署
 - 服务端口默认 `18089`
@@ -429,8 +519,8 @@ uv run pre-commit install                # 安装提交钩子
 uv run alembic upgrade head              # 建表（仅启用数据库、且表结构由本项目管理时）
 fastapi-scaffold add orders --label 订单          # 新增业务模块（见第 4 节）
 fastapi-scaffold remove orders --dry-run         # 预览删除模块（见 4.5）
-uv run python -m app.main                # 启动（配置见 config.toml [server]）
+uv run python -m src.main                # 启动（配置见 config.toml [server]）
 uv run fastapi dev                       # 或使用 FastAPI CLI 热重载
-uv run arq app.infra.tasks.worker.WorkerSettings   # 本地启动任务 worker（需要先开启 Redis）
+uv run arq src.infra.tasks.worker.WorkerSettings   # 本地启动任务 worker（需要先开启 Redis）
 uv run ruff check . && uv run ruff format --check . && uv run pytest   # 提交前检查
 ```

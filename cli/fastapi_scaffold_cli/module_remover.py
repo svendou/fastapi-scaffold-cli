@@ -185,6 +185,7 @@ def plan_removal(
     singular: str | None = None,
     purge_migration: bool = False,
 ) -> RemovalPlan:
+    """plural 为 add 时使用的模块名；单数默认从模块代码中读取，读不到再按英文规则推断。"""
     pkg = check_project(project)
     versions_dir = project / "alembic" / "versions"
     names = build_names(plural, singular or detect_singular(project, plural), None)
@@ -272,7 +273,8 @@ def plan_removal(
 
     if not plan.delete and not plan.unregistered:
         raise GenerateError(
-            f"项目中没有找到模块 {p}（单数 {s}）。如果单数不是 {s}，请用 --singular 指定"
+            f"项目中没有找到模块 {p}（单数 {s}）。请确认输入的是 add 时用的模块名，"
+            f"如 fastapi-scaffold remove orders；单数不是 {s} 时用 --singular 指定"
         )
 
     # 3) 迁移

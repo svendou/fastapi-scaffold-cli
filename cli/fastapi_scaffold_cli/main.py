@@ -48,13 +48,16 @@ _EXAMPLES = {
   fastapi-scaffold new ./order-service
   fastapi-scaffold new ./order-service --title "订单服务" --port 18090""",
     "add": """示例（在项目根目录执行）：
-  fastapi-scaffold add orders --label 订单
-  fastapi-scaffold add line_items --singular line_item
-  fastapi-scaffold add orders --dry-run            # 只预览，不写文件""",
+  fastapi-scaffold add orders --label 订单              # 类 Order，表 orders，接口 /api/v1/orders
+  fastapi-scaffold add line_items --label 订单明细      # 类 LineItem，表 line_items
+  fastapi-scaffold add movies --singular movie          # 自动推断成 movy，手动指定
+  fastapi-scaffold add orders --dry-run                 # 只预览，不写文件
+
+输出第一行会写出推断的单数，不对就加 --singular 重来。""",
     "remove": """示例（在项目根目录执行）：
-  fastapi-scaffold remove orders --dry-run         # 先预览要删除和修改的内容
-  fastapi-scaffold remove orders                   # 确认后删除，迁移保留
-  fastapi-scaffold remove orders --purge-migration # 刚 add、还没执行过迁移时，连迁移一起删""",
+  fastapi-scaffold remove orders --dry-run          # 先预览要删除和修改的内容
+  fastapi-scaffold remove orders                    # 确认后删除，迁移保留
+  fastapi-scaffold remove orders --purge-migration  # 刚 add、还没执行过迁移时，连迁移一起删""",
     "update": """示例：
   fastapi-scaffold update                # 更新到最新版
   fastapi-scaffold update --check        # 只检查
@@ -127,41 +130,78 @@ def build_parser() -> tuple[
     add = command(
         "add", "新增业务模块（实体/DTO/用例/ORM/仓储/路由/迁移/测试）并自动注册"
     )
-    add.add_argument("name", help="模块名（复数、小写下划线），如 orders、line_items")
     add.add_argument(
-        "--singular", help="单数形式，默认按英文规则推断（推断不了时必填）"
+        "name",
+        help="模块名，用复数、小写字母+下划线，如 orders、line_items。"
+        "它就是表名和接口地址（/api/v1/orders）",
     )
     add.add_argument(
-        "--label", help="中文名称，用于文案和 docstring，如 订单；默认用单数英文名"
+        "--label",
+        metavar="中文名",
+        help="模块的中文名称，如 订单。用在接口文档分组、接口说明、错误提示（订单不存在）"
+        "和文件注释里；不填则用英文单数名",
     )
     add.add_argument(
-        "--path", type=Path, default=Path.cwd(), help="项目目录，默认当前目录"
+        "--singular",
+        metavar="单数",
+        help="手动指定单数，用于类名（Order）和实体文件名（order.py）。"
+        "默认按英文规则推断（orders→order、categories→category），"
+        "推断不出（status、news）或推断错（movies→movy）时才需要",
     )
     add.add_argument(
-        "--dry-run", action="store_true", help="只检查并列出变更，不写文件"
+        "--path",
+        type=Path,
+        default=Path.cwd(),
+        metavar="目录",
+        help="项目根目录（包含 src/ 和 alembic/ 的目录），默认当前目录",
     )
-    add.add_argument("--no-format", action="store_true", help="不调用 ruff 整理格式")
+    add.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="只预览：列出将要生成和修改的文件，不写入任何内容。不确定时先加它看一遍",
+    )
+    add.add_argument(
+        "--no-format",
+        action="store_true",
+        help="生成后不调用 ruff 整理 import 顺序和格式（默认会整理，需要先 uv sync）",
+    )
 
     remove = command("remove", "删除 add 生成的业务模块，并撤销它在已有文件中的注册")
-    remove.add_argument("name", help="模块名（与 add 时相同），如 orders")
+    remove.add_argument("name", help="模块名，与 add 时相同，如 orders")
     remove.add_argument(
-        "--singular", help="单数形式，默认从模块代码中读取（读不到时按英文规则推断）"
+        "--singular",
+        metavar="单数",
+        help="手动指定单数。默认从模块代码中读取，通常不需要",
     )
     remove.add_argument(
-        "--path", type=Path, default=Path.cwd(), help="项目目录，默认当前目录"
+        "--path",
+        type=Path,
+        default=Path.cwd(),
+        metavar="目录",
+        help="项目根目录，默认当前目录",
     )
     remove.add_argument(
         "--purge-migration",
         action="store_true",
-        help="连同建表迁移一起删除（仅当它是最新迁移、且从未在任何环境执行过时使用）",
+        help="连同建表迁移一起删除。只在模块刚 add、迁移从未在任何数据库执行过时使用；"
+        "默认保留迁移（已上线的表需另写删表迁移）",
     )
     remove.add_argument(
-        "--dry-run", action="store_true", help="只列出将要删除和修改的内容，不写文件"
+        "--dry-run",
+        action="store_true",
+        help="只预览：列出将要删除的文件和撤销的注册，不改动任何内容",
     )
     remove.add_argument(
-        "-y", "--yes", action="store_true", help="不询问直接执行（非交互环境必须加）"
+        "-y",
+        "--yes",
+        action="store_true",
+        help="不询问直接执行。默认会列出改动并要求输入 y 确认；脚本或 AI 等非交互环境必须加",
     )
-    remove.add_argument("--no-format", action="store_true", help="不调用 ruff 整理格式")
+    remove.add_argument(
+        "--no-format",
+        action="store_true",
+        help="删除后不调用 ruff 整理被修改文件的格式",
+    )
 
     update = command("update", "把 fastapi-scaffold 更新到最新版本")
     update.add_argument(
@@ -212,7 +252,7 @@ def _run_new(args: argparse.Namespace) -> int:
         "\n下一步：\n"
         f"  cd {target}\n"
         "  uv sync\n"
-        "  uv run python -m app.main\n"
+        "  uv run python -m src.main\n"
         "  fastapi-scaffold add orders --label 订单   # 新增业务模块\n"
         "\n数据库 / Redis 默认不使用；需要时在 config.toml 中开启，在 .env 中填写连接地址（见 README.md）\n"
         "开发规范见 AGENTS.md（AI 编码助手会自动读取）"
@@ -247,7 +287,7 @@ def _run_add(args: argparse.Namespace) -> int:
         args.path.resolve(), names, dry_run=args.dry_run, fmt=not args.no_format
     )
     print(
-        f"✔ 模块 {names.plural}（实体 {names.pascal}，单数 {names.singular}）"
+        f"✔ 模块 {names.plural}（类名 {names.pascal}，单数 {names.singular}）"
         + ("将生成：" if args.dry_run else "已生成：")
     )
     print("\n  新增文件：")
@@ -281,7 +321,7 @@ def _run_remove(args: argparse.Namespace) -> int:
         purge_migration=args.purge_migration,
     )
     names = plan.names
-    print(f"模块 {names.plural}（实体 {names.pascal}，单数 {names.singular}）")
+    print(f"模块 {names.plural}（类名 {names.pascal}，单数 {names.singular}）")
     print("\n  将删除文件：")
     for rel in plan.delete:
         flag = "  ← 未提交到 git，删除后无法找回" if rel in plan.uncommitted else ""

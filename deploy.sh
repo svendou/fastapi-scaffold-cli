@@ -86,10 +86,10 @@ git_rev()      { git rev-parse --short HEAD 2>/dev/null || date +%Y%m%d%H%M%S; }
 
 # ---------------------------------------------------------------- 数据库迁移 ---
 run_migrations() {
-    # 部署时：python -m app.migrate 自行判断（未启用数据库或 migrate_on_deploy=false 时跳过并成功退出）
+    # 部署时：python -m src.migrate 自行判断（未启用数据库或 migrate_on_deploy=false 时跳过并成功退出）
     # 手动 ./deploy.sh migrate：加 --force，只要启用了数据库就执行
-    log "数据库迁移（一次性容器：python -m app.migrate $*）"
-    compose --profile tools run --rm --no-deps migrate python -m app.migrate "$@"
+    log "数据库迁移（一次性容器：python -m src.migrate $*）"
+    compose --profile tools run --rm --no-deps migrate python -m src.migrate "$@"
 }
 
 # ---------------------------------------------------------------- 部署 ---
@@ -141,7 +141,7 @@ deploy() {
     fi
 
     step "4/4 就绪检查"
-    compose exec -T api python -m app.healthcheck --ready \
+    compose exec -T api python -m src.healthcheck --ready \
         || warn "就绪检查未通过（已启用的数据库 / Redis 连接异常），请检查日志与 .env 中的连接地址"
     compose ps
     log "部署完成：$candidate（耗时 $((SECONDS - started))s）"

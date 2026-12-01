@@ -29,18 +29,18 @@ ANCHOR_REPOSITORIES = "[scaffold:repositories]"
 ANCHOR_SERVICES = "[scaffold:service-dependencies]"
 ANCHOR_ROUTERS = "[scaffold:routers]"
 
-# 内置模板的顶层包名。0.2.3 及更早版本生成的项目用的是 src，add / remove 两种都支持
-TEMPLATE_PACKAGE = "app"
-SUPPORTED_PACKAGES = ("app", "src")
+# 内置模板的顶层包名。0.2.4、0.2.5 生成的项目用的是 app，add / remove 两种都支持
+TEMPLATE_PACKAGE = "src"
+SUPPORTED_PACKAGES = ("src", "app")
 
 # 样板文件（模板内路径）→ 新模块文件（{pkg} 项目包名，{s} 单数，{p} 复数）
 _SAMPLES = (
-    ("app/domain/entities/item.py", "{pkg}/domain/entities/{s}.py"),
-    ("app/application/dto/items.py", "{pkg}/application/dto/{p}.py"),
-    ("app/application/use_cases/items.py", "{pkg}/application/use_cases/{p}.py"),
-    ("app/infra/db/models/item.py", "{pkg}/infra/db/models/{s}.py"),
-    ("app/infra/repositories/items.py", "{pkg}/infra/repositories/{p}.py"),
-    ("app/api/routers/items.py", "{pkg}/api/routers/{p}.py"),
+    ("src/domain/entities/item.py", "{pkg}/domain/entities/{s}.py"),
+    ("src/application/dto/items.py", "{pkg}/application/dto/{p}.py"),
+    ("src/application/use_cases/items.py", "{pkg}/application/use_cases/{p}.py"),
+    ("src/infra/db/models/item.py", "{pkg}/infra/db/models/{s}.py"),
+    ("src/infra/repositories/items.py", "{pkg}/infra/repositories/{p}.py"),
+    ("src/api/routers/items.py", "{pkg}/api/routers/{p}.py"),
     ("tests/test_items.py", "tests/test_{p}.py"),
 )
 _REQUIRED_PROJECT_FILES = (
@@ -57,14 +57,14 @@ _LABEL_PLACEHOLDER = "#LABEL#"
 
 
 def detect_package(project: Path) -> str:
-    """识别项目的顶层包名：app（当前模板）或 src（0.2.3 及更早版本生成的项目）。"""
+    """识别项目的顶层包名：src（当前模板）或 app（0.2.4、0.2.5 生成的项目）。"""
     for package in SUPPORTED_PACKAGES:
         if (project / package / "main.py").is_file() and (
             project / package / "api" / "router.py"
         ).is_file():
             return package
     raise GenerateError(
-        f"{project} 不是 fastapi-scaffold 生成的项目（找不到 app/main.py），请在项目根目录执行"
+        f"{project} 不是 fastapi-scaffold 生成的项目（找不到 src/main.py），请在项目根目录执行"
     )
 
 
@@ -81,7 +81,7 @@ def check_project(project: Path) -> str:
 
 
 def retarget_imports(text: str, package: str) -> str:
-    """把样板里的 `app.` 导入改成项目实际的包名（旧项目为 src）。"""
+    """把样板里的 `src.` 导入改成项目实际的包名（0.2.4、0.2.5 生成的项目为 app）。"""
     if package == TEMPLATE_PACKAGE:
         return text
     return re.sub(
@@ -142,9 +142,12 @@ def build_names(plural: str, singular: str | None, label: str | None) -> ModuleN
         raise GenerateError(f"模块名 {plural} 与内置模块冲突，请换一个")
     singular = singular or infer_singular(plural)
     if singular is None:
-        raise GenerateError(f"无法推断 {plural} 的单数形式，请使用 --singular 指定")
+        raise GenerateError(
+            f"无法推断 {plural} 的单数形式，请用 --singular 指定，"
+            f"如 fastapi-scaffold add {plural} --singular {plural}_item"
+        )
     if not MODULE_PATTERN.match(singular):
-        raise GenerateError("--singular 格式不合法")
+        raise GenerateError("--singular 只能用小写字母、数字、下划线，且以字母开头")
     if singular in RESERVED_NAMES:
         raise GenerateError(f"单数名 {singular} 与内置模块冲突，请换一个")
     return ModuleNames(plural=plural, singular=singular, label=label or singular)
@@ -240,7 +243,7 @@ def _scan_imports(lines: list[str]) -> list[_Import]:
 
 
 def insert_import(text: str, statement: str) -> str:
-    """按模块名字母序把 `from app.x import Y` 插入同一顶层包的 import 区；已存在则原样返回。"""
+    """按模块名字母序把 `from src.x import Y` 插入同一顶层包的 import 区；已存在则原样返回。"""
     if statement in text:
         return text
     match = _FROM_RE.match(statement)

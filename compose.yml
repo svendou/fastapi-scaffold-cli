@@ -46,7 +46,7 @@ services:
     ports:
       - "${API_PORT:-18089}:18089"
     healthcheck:
-      test: ["CMD", "python", "-m", "app.healthcheck"]
+      test: ["CMD", "python", "-m", "src.healthcheck"]
       interval: 15s
       timeout: 5s
       retries: 3
@@ -59,10 +59,10 @@ services:
   worker:
     <<: *app
     profiles: ["worker"]            # 默认不启动；需要 Redis
-    command: ["arq", "app.infra.tasks.worker.WorkerSettings"]
+    command: ["arq", "src.infra.tasks.worker.WorkerSettings"]
     restart: unless-stopped
     healthcheck:
-      test: ["CMD", "arq", "--check", "app.infra.tasks.worker.WorkerSettings"]
+      test: ["CMD", "arq", "--check", "src.infra.tasks.worker.WorkerSettings"]
       interval: 30s
       timeout: 10s
       retries: 3
@@ -74,5 +74,5 @@ services:
   migrate:
     <<: *app
     profiles: ["tools"]
-    command: ["python", "-m", "app.migrate"]
+    command: ["python", "-m", "src.migrate"]
     restart: "no"
