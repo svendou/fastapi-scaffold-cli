@@ -44,8 +44,7 @@ async def login(body: LoginRequest, auth: AuthServiceDep) -> ApiResponse[TokenPa
     "/refresh",
     summary="刷新令牌",
     description=(
-        "用刷新令牌换取新的令牌对。"
-        "传入访问令牌、已过期或被篡改的令牌返回 401。"
+        "用刷新令牌换取新的令牌对。传入访问令牌、已过期或被篡改的令牌返回 401。"
     ),
 )
 async def refresh(body: RefreshRequest, auth: AuthServiceDep) -> ApiResponse[TokenPair]:
