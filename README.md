@@ -112,7 +112,7 @@ uv tool install "git+https://github.com/svendou/fastapi-scaffold-cli#subdirector
 
 ```text
 fastapi-scaffold new <目录>        创建新项目
-fastapi-scaffold add [--db] <模块名>  新增业务模块骨架（加 --db 生成数据库层文件）
+fastapi-scaffold add [--db] <模块名>  新增业务模块骨架（加 --db 生成数据库层并接入工作单元）
 fastapi-scaffold remove <模块名>   删除 add 添加的业务模块
 fastapi-scaffold skills            下载最新 FastAPI 和 Python 规范，覆盖项目 skills/ 下的副本
 fastapi-scaffold agents            预览或更新项目 AGENTS.md
@@ -183,7 +183,7 @@ fastapi-scaffold add amazon_trends --dry-run         # 预览生成和注册
 
 默认创建路由、DTO、用例、端口、适配器和测试文件。`--db` 则创建路由、DTO、用例、实体、ORM 模型、仓储和测试文件。
 
-每个文件顶部写明职责。路由文件初始化 `APIRouter` 并注册到总路由，接口处理函数和其他层由业务代码实现。数据库模块定义并注册 ORM 模型后，再按需生成 Alembic 迁移。
+每个文件顶部写明职责，路由文件初始化 `APIRouter` 并注册到总路由。从 v0.3.3 起，`--db` 还会把仓储类骨架和端口接入现有 `UnitOfWork`，用例可通过 `uow.orders` 使用仓储。接口处理、仓储方法、ORM 模型和迁移由业务实现。
 
 完整参数见 `fastapi-scaffold add --help`。常用命令见生成项目的 `AGENTS.md` 第 4.0 节。
 

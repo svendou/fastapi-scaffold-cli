@@ -1,4 +1,4 @@
-"""生成业务模块的文件骨架，并在总路由注册模块。"""
+"""生成业务模块骨架，注册路由及数据库模块的仓储。"""
 
 import json
 import re
@@ -17,6 +17,9 @@ RESERVED_NAMES = frozenset(
 )  # 与骨架里已有的 health 路由、common DTO 冲突
 
 ANCHOR_ROUTERS = "[scaffold:routers]"
+ANCHOR_PROTOCOLS = "[scaffold:repository-protocols]"
+ANCHOR_UOW_ATTRS = "[scaffold:uow-attributes]"
+ANCHOR_REPOSITORIES = "[scaffold:repositories]"
 SUPPORTED_PACKAGES = ("src", "app")
 
 # 共用的文件路径与职责说明。旧模块也用这些路径，remove 继续支持清理旧注册。
@@ -335,6 +338,51 @@ def _format_files(project: Path, files: list[str]) -> bool:
     )
 
 
+def _register_repository(
+    project: Path, pkg: str, names: ModuleNames
+) -> dict[str, _TextFile]:
+    ports_path = f"{pkg}/application/ports/repositories.py"
+    uow_path = f"{pkg}/infra/db/unit_of_work.py"
+    for rel in (ports_path, uow_path, f"{pkg}/infra/repositories/base.py"):
+        if not (project / rel).is_file():
+            raise GenerateError(f"项目缺少 {rel}，无法注册仓储")
+    ports, uow = _read(project / ports_path), _read(project / uow_path)
+    name = names.plural
+    protocol = f"{names.pascal}Repository"
+    implementation = f"Sql{protocol}"
+    if re.search(
+        rf"^class {protocol}\b|^    {name}\s*:", ports.text, re.M
+    ) or re.search(rf"^\s+self\.{name}\s*=", uow.text, re.M):
+        raise GenerateError(
+            f"仓储 {name} 已注册，请检查工作单元或指定不同的 --singular"
+        )
+
+    ports.text = insert_before_anchor(
+        ports.text,
+        ANCHOR_PROTOCOLS,
+        [
+            f"class {protocol}(Protocol):",
+            '    """模块仓储端口，按用例补充方法签名。"""',
+            "",
+            "",
+        ],
+        ports_path,
+    )
+    ports.text = insert_before_anchor(
+        ports.text, ANCHOR_UOW_ATTRS, [f"    {name}: {protocol}"], ports_path
+    )
+    uow.text = insert_import(
+        uow.text, f"from {pkg}.infra.repositories.{name} import {implementation}"
+    )
+    uow.text = insert_before_anchor(
+        uow.text,
+        ANCHOR_REPOSITORIES,
+        [f"        self.{name} = {implementation}(session)"],
+        uow_path,
+    )
+    return {ports_path: ports, uow_path: uow}
+
+
 def add_module(
     project: Path,
     names: ModuleNames,
@@ -354,13 +402,19 @@ def add_module(
         for pattern, role in files.items()
     }
     module_router = f"{pkg}/api/routers/{p}.py"
-    module_kind = "db" if db else "no-db"
+    module_kind = "db-uow" if db else "no-db"
     tag = json.dumps(names.label, ensure_ascii=False)
     created[module_router] += (
         "\nfrom fastapi import APIRouter\n\n"
         f"# [scaffold:module:{module_kind}:{s}]\n"
         f'router = APIRouter(prefix="/{p}", tags=[{tag}])\n'
     )
+    if db:
+        created[f"{pkg}/infra/repositories/{p}.py"] += (
+            f"\nfrom {pkg}.infra.repositories.base import SqlRepository\n\n\n"
+            f"class Sql{names.pascal}Repository(SqlRepository):\n"
+            '    """按业务实现仓储方法，使用工作单元提供的会话。"""\n'
+        )
 
     conflicts = [rel for rel in created if (project / rel).exists()]
     if conflicts:
@@ -376,16 +430,20 @@ def add_module(
         router.text, ANCHOR_ROUTERS, [registration], route_rel
     )
 
-    result = ModuleResult(created=sorted(created), modified=[route_rel])
+    edits = {route_rel: router}
+    if db:
+        edits.update(_register_repository(project, pkg, names))
+    result = ModuleResult(created=sorted(created), modified=sorted(edits))
     if dry_run:
         result.notes.append("dry-run：未写入任何文件")
         return result
 
     for rel_path, content in created.items():
         _write(project / rel_path, _TextFile(content, "\n"))
-    _write(project / route_rel, router)
+    for rel_path, file in edits.items():
+        _write(project / rel_path, file)
 
-    if fmt and not _format_files(project, [*result.created, route_rel]):
+    if fmt and not _format_files(project, [*result.created, *result.modified]):
         result.notes.append(
             "未能运行 ruff（请先 uv sync），可稍后执行 uv run ruff format ."
         )

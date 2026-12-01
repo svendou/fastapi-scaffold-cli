@@ -13,7 +13,7 @@ OVERVIEW = f"""fastapi-scaffold {__version__} — FastAPI 大型项目脚手架
 
 命令：
   new <目录>        创建新项目
-  add [--db] <模块名>  新增业务模块骨架（加 --db 生成数据库层文件）
+  add [--db] <模块名>  新增业务模块骨架（加 --db 生成数据库层并接入工作单元）
   remove <模块名>   从当前项目删除业务模块，并撤销它的注册
   skills            更新项目 skills/ 下的上游规范（FastAPI 官方 SKILL 等）
   agents            预览或更新项目 AGENTS.md
@@ -42,7 +42,7 @@ _EXAMPLES = {
   fastapi-scaffold new ./order-service --title "订单服务" --port 18090""",
     "add": """示例（在项目根目录执行）：
   fastapi-scaffold add amazon_trends                    # 无数据库模块，路由前缀 /api/v1/amazon_trends
-  fastapi-scaffold add --db orders --label 订单         # 包含实体、ORM 和仓储的模块
+  fastapi-scaffold add --db orders --label 订单         # 生成数据库骨架，并注册仓储
   fastapi-scaffold add --db movies --singular movie      # 自动推断成 movy，手动指定
   fastapi-scaffold add amazon_trends --dry-run          # 只预览，不写文件
 
@@ -132,27 +132,28 @@ def build_parser() -> tuple[
         "--no-lock", action="store_true", help="缺少内置锁文件时也不执行 uv lock"
     )
 
-    add = command("add", "新增业务模块骨架（加 --db 生成数据库层文件）")
+    add = command("add", "新增业务模块骨架（加 --db 生成数据库层并接入工作单元）")
     add.add_argument(
         "name",
         help="模块名，用小写字母、数字和下划线，如 amazon_trends、orders。"
         "它决定接口路径，使用 --db 时也作为表名",
     )
     add.add_argument(
-        "--db", action="store_true", help="生成含实体、ORM 和仓储的数据库模块骨架"
+        "--db",
+        action="store_true",
+        help="生成实体、ORM 和仓储骨架，并把仓储接入 UnitOfWork",
     )
     add.add_argument(
         "--label",
         metavar="中文名",
-        help="模块的中文名称，如 订单。用在接口文档分组、接口说明、错误提示（订单不存在）"
-        "和文件注释里；不填则用英文单数名",
+        help="用于 OpenAPI 分组和文件说明，如 订单；默认使用英文单数名",
     )
     add.add_argument(
         "--singular",
         metavar="单数",
         help="手动指定单数，用于类名（Order）和实体文件名（order.py）。"
         "默认按英文规则推断（orders→order、categories→category），"
-        "推断不出时，无数据库模块直接使用模块名，CRUD 模块需指定；也可覆盖推断结果",
+        "推断不出时，无数据库模块直接使用模块名，数据库模块需指定；也可覆盖推断结果",
     )
     add.add_argument(
         "--path",
@@ -301,7 +302,7 @@ def _run_new(args: argparse.Namespace) -> int:
         "  uv sync\n"
         "  uv run python -m src.main\n"
         "  fastapi-scaffold add amazon_trends         # 新增无数据库模块\n"
-        "  fastapi-scaffold add --db orders --label 订单   # 新增 CRUD 模块\n"
+        "  fastapi-scaffold add --db orders --label 订单   # 新增数据库模块\n"
         "\n数据库 / Redis 默认不使用；需要时在 config.toml 中开启，在 .env 中填写连接地址（见 README.md）\n"
         "LLM 默认关闭。需要时在 config.toml 设置 [llm] enabled = true 并配置模型，在 .env 填写模型密钥。\n"
         "开发规范见 AGENTS.md（AI 编码助手会自动读取）"
@@ -336,6 +337,9 @@ def _run_add(args: argparse.Namespace) -> int:
     if not args.dry_run:
         print(f"\n路由前缀：/api/v1/{names.plural}，在模块路由文件中添加实际接口。")
         if args.db:
+            print(
+                f"用例可通过 uow.{names.plural} 调用仓储。按业务补充仓储实现和协议方法。"
+            )
             print("定义并注册 ORM 模型后，再生成 Alembic 迁移。")
     return 0
 

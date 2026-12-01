@@ -9,7 +9,7 @@ from src.application.errors import ConflictError
 class SqlAlchemyUnitOfWork:
     def __init__(self, session: AsyncSession) -> None:
         self.session = session
-        # [scaffold:repositories] fastapi-scaffold add 在此行之前注册新仓储（同步 UnitOfWork 协议），勿删除
+        # [scaffold:repositories] add --db 用当前会话创建仓储实例，勿删除
 
     async def commit(self) -> None:
         try:

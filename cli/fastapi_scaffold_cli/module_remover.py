@@ -9,6 +9,7 @@
     4. 找不到的注册（可能被手动改过）跳过并提示，不报错；但模块完全不存在时报错
 """
 
+import ast
 import re
 import shutil
 import subprocess
@@ -35,7 +36,9 @@ from fastapi_scaffold_cli.module_generator import (
 
 _ENTITY_IMPORT = re.compile(r"^from \w+\.domain\.entities\.(\w+) import \w+", re.M)
 _NO_DB_MODULE = re.compile(r"^# \[scaffold:no-db-module:([a-z][a-z0-9_]*)\]$", re.M)
-_MODULE = re.compile(r"^# \[scaffold:module:(db|no-db):([a-z][a-z0-9_]*)\]$", re.M)
+_MODULE = re.compile(
+    r"^# \[scaffold:module:(db-uow|db|no-db):([a-z][a-z0-9_]*)\]$", re.M
+)
 
 
 # ------------------------------------------------------------- 文本编辑 ---
@@ -86,12 +89,33 @@ def remove_import_name(text: str, module: str, name: str) -> tuple[str, bool]:
 
 
 def remove_line(text: str, line: str) -> tuple[str, bool]:
-    """删除与 line 完全相同（忽略行尾空白）的第一行。"""
+    """删除生成的语句，兼容 Ruff 将它折成多行的情况。"""
     lines = text.split("\n")
     for i, current in enumerate(lines):
         if current.rstrip() == line:
             del lines[i]
             return "\n".join(lines), True
+    try:
+        expected = ast.parse(line.lstrip()).body[0]
+        tree = ast.parse(text)
+    except (SyntaxError, IndexError):
+        return text, False
+    indent = len(line) - len(line.lstrip())
+    signature = ast.dump(expected)
+    for node in ast.walk(tree):
+        if not isinstance(node, type(expected)) or node.col_offset != indent:
+            continue
+        if (
+            ast.dump(node) != signature
+            or node.end_lineno is None
+            or node.end_col_offset is None
+        ):
+            continue
+        tail = lines[node.end_lineno - 1].encode()[node.end_col_offset :].strip()
+        if tail and not tail.startswith(b"#"):
+            continue
+        del lines[node.lineno - 1 : node.end_lineno]
+        return "\n".join(lines), True
     return text, False
 
 
@@ -107,6 +131,32 @@ def remove_class_block(text: str, header: str) -> tuple[str, bool]:
                 end += 1
             del lines[start:end]
             return "\n".join(lines), True
+    try:
+        expected = ast.parse(f"{header}\n    pass").body[0]
+        tree = ast.parse(text)
+    except (SyntaxError, IndexError):
+        return text, False
+    if not isinstance(expected, ast.ClassDef):
+        return text, False
+    for node in tree.body:
+        if (
+            not isinstance(node, ast.ClassDef)
+            or node.name != expected.name
+            or node.end_lineno is None
+        ):
+            continue
+        if [ast.dump(base) for base in node.bases] != [
+            ast.dump(base) for base in expected.bases
+        ]:
+            continue
+        end = node.end_lineno
+        while end < len(lines) and not lines[end].strip():
+            end += 1
+        start = min(
+            (decorator.lineno for decorator in node.decorator_list), default=node.lineno
+        )
+        del lines[start - 1 : end]
+        return "\n".join(lines), True
     return text, False
 
 
@@ -218,7 +268,8 @@ def plan_removal(
         ):
             no_db_singular = match.group(1)
             break
-    db = skeleton.group(1) == "db" if skeleton else no_db_singular is None
+    kind = skeleton.group(1) if skeleton else None
+    db = kind != "no-db" if skeleton else no_db_singular is None
     recorded_singular = skeleton.group(2) if skeleton else no_db_singular
     if db and not skeleton:
         check_project(project)
@@ -246,75 +297,108 @@ def plan_removal(
         if (project / rel).is_file():
             plan.delete.append(rel)
 
-    # 2) 撤销注册：每一项都与 add 插入的内容一一对应
+    # 2) 撤销各版本实际生成的注册。
+    router_path = f"{pkg}/api/router.py"
+    ports_path = f"{pkg}/application/ports/repositories.py"
+    dependency_path = f"{pkg}/api/dependencies.py"
+    uow_path = f"{pkg}/infra/db/unit_of_work.py"
     steps = [
         (
-            f"{pkg}/application/ports/repositories.py",
-            f"import {pascal}",
-            lambda t: remove_import_name(t, f"{pkg}.domain.entities.{s}", pascal),
-        ),
-        (
-            f"{pkg}/application/ports/repositories.py",
-            f"class {pascal}Repository",
-            lambda t: remove_class_block(t, f"class {pascal}Repository(Protocol):"),
-        ),
-        (
-            f"{pkg}/application/ports/repositories.py",
-            f"UnitOfWork.{p}",
-            lambda t: remove_line(t, f"    {p}: {pascal}Repository"),
-        ),
-        (
-            f"{pkg}/infra/db/unit_of_work.py",
-            f"import Sql{pascal}Repository",
-            lambda t: remove_import_name(
-                t, f"{pkg}.infra.repositories.{p}", f"Sql{pascal}Repository"
-            ),
-        ),
-        (
-            f"{pkg}/infra/db/unit_of_work.py",
-            f"self.{p}",
-            lambda t: remove_line(
-                t, f"        self.{p} = Sql{pascal}Repository(session)"
-            ),
-        ),
-        (
-            f"{pkg}/api/dependencies.py",
-            f"import {pascal}Service",
-            lambda t: remove_import_name(
-                t, f"{pkg}.application.use_cases.{p}", f"{pascal}Service"
-            ),
-        ),
-        (
-            f"{pkg}/api/dependencies.py",
-            f"get_{s}_service / {pascal}ServiceDep",
-            lambda t: remove_function_and_alias(
-                t, f"async def get_{s}_service(", f"{pascal}ServiceDep ="
-            ),
-        ),
-        (
-            f"{pkg}/api/router.py",
+            router_path,
             f"import {p}",
             lambda t: remove_import_name(t, f"{pkg}.api.routers", p),
         ),
         (
-            f"{pkg}/api/router.py",
+            router_path,
             f"include_router({p}.router)",
             lambda t: remove_line(t, f"api_router.include_router({p}.router)"),
         ),
-        (
-            f"{pkg}/infra/db/models/__init__.py",
-            f"import {pascal}Model",
-            lambda t: remove_import_name(
-                t, f"{pkg}.infra.db.models.{s}", f"{pascal}Model"
-            ),
-        ),
     ]
+    if kind == "db-uow" or (not skeleton and db):
+        steps.extend(
+            [
+                (
+                    ports_path,
+                    f"class {pascal}Repository",
+                    lambda t: remove_class_block(
+                        t, f"class {pascal}Repository(Protocol):"
+                    ),
+                ),
+                (
+                    ports_path,
+                    f"UnitOfWork.{p}",
+                    lambda t: remove_line(t, f"    {p}: {pascal}Repository"),
+                ),
+                (
+                    uow_path,
+                    f"import Sql{pascal}Repository",
+                    lambda t: remove_import_name(
+                        t, f"{pkg}.infra.repositories.{p}", f"Sql{pascal}Repository"
+                    ),
+                ),
+                (
+                    uow_path,
+                    f"self.{p}",
+                    lambda t: remove_line(
+                        t, f"        self.{p} = Sql{pascal}Repository(session)"
+                    ),
+                ),
+            ]
+        )
+    if not skeleton:
+        steps.extend(
+            [
+                (
+                    dependency_path,
+                    f"import {pascal}Service",
+                    lambda t: remove_import_name(
+                        t, f"{pkg}.application.use_cases.{p}", f"{pascal}Service"
+                    ),
+                ),
+                (
+                    dependency_path,
+                    f"get_{s}_service / {pascal}ServiceDep",
+                    lambda t: remove_function_and_alias(
+                        t, f"async def get_{s}_service(", f"{pascal}ServiceDep ="
+                    ),
+                ),
+            ]
+        )
+        if db:
+            steps.extend(
+                [
+                    (
+                        ports_path,
+                        f"import {pascal}",
+                        lambda t: remove_import_name(
+                            t, f"{pkg}.domain.entities.{s}", pascal
+                        ),
+                    ),
+                    (
+                        f"{pkg}/infra/db/models/__init__.py",
+                        f"import {pascal}Model",
+                        lambda t: remove_import_name(
+                            t, f"{pkg}.infra.db.models.{s}", f"{pascal}Model"
+                        ),
+                    ),
+                ]
+            )
+        else:
+            steps.append(
+                (
+                    dependency_path,
+                    f"import Http{pascal}Reader",
+                    lambda t: remove_import_name(
+                        t, f"{pkg}.infra.adapters.{p}", f"Http{pascal}Reader"
+                    ),
+                )
+            )
     for rel, label, transform in steps:
-        if skeleton and rel != f"{pkg}/api/router.py":
+        path = project / rel
+        if not path.is_file():
+            plan.not_found.append(f"{rel}: {label}")
             continue
-        if not db and rel not in (f"{pkg}/api/dependencies.py", f"{pkg}/api/router.py"):
-            continue
-        file = plan.edits.get(rel) or _read(project / rel)
+        file = plan.edits.get(rel) or _read(path)
         new_text, found = transform(file.text)
         if found:
             file.text = new_text
@@ -323,22 +407,7 @@ def plan_removal(
         else:
             plan.not_found.append(f"{rel}: {label}")
 
-    if skeleton:
-        plan.uncommitted = _uncommitted(project, plan.delete)
-        return plan
-
-    if not db:
-        rel = f"{pkg}/api/dependencies.py"
-        file = plan.edits.get(rel) or _read(project / rel)
-        file.text, found = remove_import_name(
-            file.text, f"{pkg}.infra.adapters.{p}", f"Http{pascal}Reader"
-        )
-        label = f"{rel}: import Http{pascal}Reader"
-        if found:
-            plan.edits[rel] = file
-            plan.unregistered.append(label)
-        else:
-            plan.not_found.append(label)
+    if skeleton or not db:
         plan.uncommitted = _uncommitted(project, plan.delete)
         return plan
 

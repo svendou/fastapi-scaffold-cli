@@ -7,6 +7,7 @@ from fastapi_scaffold_cli.generator import GenerateError, ProjectOptions, genera
 from fastapi_scaffold_cli.main import main
 from fastapi_scaffold_cli.module_generator import (
     ANCHOR_ROUTERS,
+    ANCHOR_UOW_ATTRS,
     add_module,
     add_name_to_import,
     build_names,
@@ -95,7 +96,15 @@ def test_add_module_creates_and_registers(project: Path, db: bool) -> None:
     )
 
     assert set(result.created) == created
-    assert result.modified == ["src/api/router.py"]
+    assert result.modified == (
+        [
+            "src/api/router.py",
+            "src/application/ports/repositories.py",
+            "src/infra/db/unit_of_work.py",
+        ]
+        if db
+        else ["src/api/router.py"]
+    )
     after = _snapshot(project)
     assert all(
         after[key] == value
@@ -105,8 +114,33 @@ def test_add_module_creates_and_registers(project: Path, db: bool) -> None:
     for rel in result.created:
         module = ast.parse(_text(project, rel))
         assert ast.get_docstring(module)
-        expected = 3 if rel == "src/api/routers/amazon_threads.py" else 1
+        expected = (
+            3
+            if rel
+            in (
+                "src/api/routers/amazon_threads.py",
+                "src/infra/repositories/amazon_threads.py",
+            )
+            else 1
+        )
         assert len(module.body) == expected
+
+    if db:
+        ports = _text(project, "src/application/ports/repositories.py")
+        assert "class AmazonThreadRepository(Protocol):" in ports
+        assert "    amazon_threads: AmazonThreadRepository" in ports
+        assert "self.amazon_threads = SqlAmazonThreadRepository(session)" in _text(
+            project, "src/infra/db/unit_of_work.py"
+        )
+        repository = ast.parse(
+            _text(project, "src/infra/repositories/amazon_threads.py")
+        )
+        declaration = repository.body[-1]
+        assert isinstance(declaration, ast.ClassDef)
+        assert declaration.name == "SqlAmazonThreadRepository"
+        assert isinstance(declaration.bases[0], ast.Name)
+        assert declaration.bases[0].id == "SqlRepository"
+        assert len(declaration.body) == 1 and ast.get_docstring(declaration)
 
     route = _text(project, "src/api/routers/amazon_threads.py")
     assert (
@@ -169,6 +203,22 @@ def test_missing_anchor_writes_nothing(project: Path) -> None:
     with pytest.raises(GenerateError, match="锚点"):
         add_module(project, build_names("orders", None, None), fmt=False)
     assert _snapshot(project) == before
+
+
+def test_db_requires_repository_anchor_before_writing(project: Path) -> None:
+    ports = project / "src/application/ports/repositories.py"
+    ports.write_text(
+        ports.read_text(encoding="utf-8").replace(ANCHOR_UOW_ATTRS, "removed"),
+        encoding="utf-8",
+    )
+    names = build_names("orders", None, None)
+    before = _snapshot(project)
+    with pytest.raises(GenerateError, match="uow-attributes"):
+        add_module(project, names, db=True, fmt=False)
+    assert _snapshot(project) == before
+    assert add_module(project, names, db=False, fmt=False).modified == [
+        "src/api/router.py"
+    ]
 
 
 def test_dry_run_writes_nothing(project: Path) -> None:

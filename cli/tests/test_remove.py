@@ -8,8 +8,10 @@ from fastapi_scaffold_cli.module_generator import add_module, build_names
 from fastapi_scaffold_cli.module_remover import (
     apply_removal,
     plan_removal,
+    remove_class_block,
     remove_function_and_alias,
     remove_import_name,
+    remove_line,
 )
 
 
@@ -230,3 +232,27 @@ def test_text_helpers() -> None:
         source, "async def get_x_service(", "XServiceDep ="
     )
     assert found and text == "A = 1\n\n\n# anchor\n"
+
+
+def test_remove_recognizes_registrations_wrapped_by_ruff() -> None:
+    ports = (
+        'class ExampleRepository(\n    Protocol\n):\n    """Repository."""\n\n\n'
+        "class UnitOfWork(Protocol):\n    example: (\n        ExampleRepository\n    )\n"
+        "    other: OtherRepository\n"
+    )
+    ports, removed = remove_class_block(ports, "class ExampleRepository(Protocol):")
+    assert removed
+    ports, removed = remove_line(ports, "    example: ExampleRepository")
+    assert removed
+    assert ports == "class UnitOfWork(Protocol):\n    other: OtherRepository\n"
+
+    uow = (
+        "class UnitOfWork:\n    def __init__(self, session):\n"
+        "        self.example = SqlExampleRepository(\n            session\n        )\n"
+        "        self.other = SqlOtherRepository(session)\n"
+    )
+    uow, removed = remove_line(
+        uow, "        self.example = SqlExampleRepository(session)"
+    )
+    assert removed
+    assert uow.endswith("        self.other = SqlOtherRepository(session)\n")

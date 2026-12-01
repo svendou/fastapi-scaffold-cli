@@ -116,7 +116,10 @@ RequestContextMiddleware   生成/透传 X-Request-ID，访问日志，未捕获
 
 ## 4. 项目与模块操作
 
-本节的模块骨架适用于 CLI **v0.3.1 和 v0.3.2**。先用 `fastapi-scaffold --version` 核对版本。v0.2.1–v0.2.9 的 `add` 直接生成数据库 CRUD；v0.3.0 的 `add` 生成可对接上游的查询样板，`add --db` 仍会生成 CRUD 和建表迁移。已有模块以生成时的文件为准。
+本节以 CLI **v0.3.3** 为准，可用 `fastapi-scaffold --version` 核对。已有模块保留生成时的结构。
+
+- v0.3.1–v0.3.2 只注册路由，数据库仓储由业务接入。
+- v0.3.0 默认生成无数据库查询样板，`add --db` 生成 CRUD 和建表迁移。v0.2.1–v0.2.9 的 `add` 默认生成数据库 CRUD 和建表迁移。
 
 新增模块先用 4.0 中对应的命令创建骨架，再按业务实现。删除已生成的模块按 4.5 操作。
 
@@ -125,7 +128,7 @@ RequestContextMiddleware   生成/透传 X-Request-ID，访问日志，未捕获
 | 命令 | 用途 |
 |------|------|
 | `fastapi-scaffold add <模块名>` | 创建无数据库模块骨架，例如 `fastapi-scaffold add amazon_threads` |
-| `fastapi-scaffold add --db <模块名>` | 创建数据库模块骨架，例如 `fastapi-scaffold add --db orders` |
+| `fastapi-scaffold add --db <模块名>` | 创建数据库模块骨架并接入仓储，例如 `fastapi-scaffold add --db orders` |
 | `fastapi-scaffold remove <模块名> --dry-run` | 预览模块删除（见 4.5） |
 
 完整参数和示例见 `fastapi-scaffold <命令> --help`。
@@ -151,13 +154,15 @@ RequestContextMiddleware   生成/透传 X-Request-ID，访问日志，未捕获
 
 `add --db orders` 新建 7 个文件，包括路由、DTO、用例、测试、领域实体 `src/domain/entities/order.py`、ORM 模型 `src/infra/db/models/order.py` 和仓储 `src/infra/repositories/orders.py`。
 
-每个文件顶部写明职责。仅路由文件初始化 `APIRouter(prefix="/amazon_threads", tags=["amazon_thread"])`。两种命令都在已有的 `src/api/router.py` 注册路由。新增接口时在模块路由里添加 HTTP 方法和路径。
+每个文件顶部写明职责。两种命令都初始化模块的 `APIRouter`，并在 `src/api/router.py` 注册。
+
+`--db` 还会生成继承 `SqlRepository` 的仓储类骨架，在 `src/application/ports/repositories.py` 声明仓储协议和 `UnitOfWork` 属性，在 `src/infra/db/unit_of_work.py` 用当前会话创建仓储。例如 `add --db orders` 接好后，用例通过 `uow.orders` 使用 `OrderRepository` 声明的方法，运行时由 `SqlOrderRepository` 执行。
 
 ### 4.3 生成之后必须做（AI 的工作）
 
 1. 按需实现 DTO、用例、端口、适配器和测试，并装配依赖。按接口场景实现登录、权限和其他业务规则。
 2. 为新增接口补齐 OpenAPI 文档（见下方约定）。
-3. 数据库模块按需实现领域实体、ORM 模型、仓储和 UnitOfWork 装配。定义并注册 ORM 模型后，执行 `uv run alembic revision --autogenerate -m "..."`，再人工检查迁移（见第 9 节）。
+3. 数据库模块按业务实现领域实体、ORM 模型和仓储方法，同时补齐仓储协议的方法签名。只读查询直接调用仓储，写操作由用例决定何时 `await uow.commit()`。定义并注册 ORM 模型后，再按第 9 节生成并检查迁移。
 
 **项目的 OpenAPI 约定**
 
@@ -167,13 +172,13 @@ RequestContextMiddleware   生成/透传 X-Request-ID，访问日志，未捕获
 
 ### 4.4 约定与限制
 
-- 保留总路由里的 `# [scaffold:routers]` 锚点。`add` 在写文件前会检查它。
+- 保留总路由里的 `# [scaffold:routers]` 锚点。数据库模块还需要仓储协议和工作单元文件中的注册锚点。`add` 会在写文件前检查所需锚点。
 - 同名模块已存在、当前目录不是脚手架项目、锚点缺失时命令直接失败，**不会覆盖**任何已有文件；遇到时先问用户，不要手动绕过
 - 不要为了“方便”跳过分层：路由里不直接用 Session，业务层不 import infra（见第 1 节）
 
 ### 4.5 删除业务模块：remove
 
-v0.3.1 的骨架在模块路由里带有 `# [scaffold:module:...]` 标记。保留该标记，`remove` 用它识别文件和总路由注册。手动添加的依赖、模型注册和引用由开发者检查和清理。
+保留模块路由中的 `# [scaffold:module:...]` 标记。`remove` 按它识别模块文件和自动注册项。v0.3.3 的数据库模块也会撤销自动生成的仓储协议和工作单元接线。手动添加的依赖、模型注册和引用由开发者检查和清理。
 
 AI 按下面的顺序做（删除不可逆，**必须先让用户确认**）：
 
@@ -182,7 +187,7 @@ AI 按下面的顺序做（删除不可逆，**必须先让用户确认**）：
 2. 用户同意后执行：`fastapi-scaffold remove orders --yes`（AI 的终端是非交互环境，不加 `--yes` 会直接报错，不会删除任何东西）。
 3. 按第 9 节处理业务自行添加的迁移，再运行 `uv run ruff check . && uv run pytest`。
 
-**旧模块**：v0.3.1 的 `remove` 也会尝试撤销旧 CLI 生成的注册项，以预览为准。`--purge-migration` 仅用于旧版 CLI 自动生成、仍是当前 Alembic head、且确认从未执行的建表迁移。已执行的迁移保留，删表时另建迁移。
+**旧模块**：`remove` 也会尝试撤销旧 CLI 生成的注册项，以预览为准。`--purge-migration` 仅用于旧版 CLI 自动生成、仍是当前 Alembic head、且确认从未执行的建表迁移。已执行的迁移保留，删表时另建迁移。
 
 ### 4.6 常见报错
 
@@ -190,7 +195,7 @@ AI 按下面的顺序做（删除不可逆，**必须先让用户确认**）：
 |------|------|
 | 无法推断单数形式 | 加 `--singular xxx` |
 | 不是 fastapi-scaffold 生成的项目 | `cd` 到项目根目录再执行 |
-| 找不到注册锚点 | 恢复 `src/api/router.py` 中的路由注册锚点 |
+| 找不到注册锚点 | 按报错路径恢复对应的 `# [scaffold:...]` 注释 |
 | 模块已存在，文件冲突 | 换模块名；不要覆盖 |
 | 未能运行 ruff | 先 `uv sync`，再 `uv run ruff check --fix . && uv run ruff format .` |
 | 非交互环境请加 --yes（`remove`） | 先 `--dry-run` 给用户确认，再加 `--yes` |

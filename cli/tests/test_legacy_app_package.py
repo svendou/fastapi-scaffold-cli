@@ -64,7 +64,13 @@ def test_add_into_app_project_uses_src(app_project: Path) -> None:
 
     router = (app_project / "app/api/router.py").read_text(encoding="utf-8")
     assert "from app.api.routers import orders\n" in router
-    assert result.modified == ["app/api/router.py"]
+    assert result.modified == [
+        "app/api/router.py",
+        "app/application/ports/repositories.py",
+        "app/infra/db/unit_of_work.py",
+    ]
+    uow = (app_project / "app/infra/db/unit_of_work.py").read_text(encoding="utf-8")
+    assert "from app.infra.repositories.orders import SqlOrderRepository" in uow
 
 
 def test_add_then_remove_restores_app_project(app_project: Path) -> None:

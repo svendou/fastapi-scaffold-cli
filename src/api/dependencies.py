@@ -1,7 +1,7 @@
 """依赖注入组合根：把 infra 实现装配成业务层需要的端口与服务。
 
 路由只从这里取依赖（XxxDep），不直接 import infra 层，也不直接访问 app.state。
-业务服务的装配由 `fastapi-scaffold add` 自动追加在下方的“业务服务”区域。
+按业务需要在下方的“业务服务”区域添加用例装配。
 """
 
 from collections.abc import AsyncIterator
@@ -70,7 +70,7 @@ LanguageModelDep = Annotated[LanguageModel, Depends(get_language_model)]
 # ---------- 业务服务 ----------
 
 
-# [scaffold:service-dependencies] fastapi-scaffold add 在此行之前插入新服务依赖，勿删除
+# [scaffold:service-dependencies] 供旧版 CLI 识别服务依赖，勿删除
 
 
 # ---------- 通用参数 ----------

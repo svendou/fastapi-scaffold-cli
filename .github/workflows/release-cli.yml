@@ -72,9 +72,13 @@ jobs:
           "$exe" add --db orders --path "$RUNNER_TEMP/smoke-api" --no-format
           test -f "$RUNNER_TEMP/smoke-api/src/api/routers/orders.py"
           grep -q "orders.router" "$RUNNER_TEMP/smoke-api/src/api/router.py"
+          grep -Fq 'orders: OrderRepository' "$RUNNER_TEMP/smoke-api/src/application/ports/repositories.py"
+          grep -Fq 'self.orders = SqlOrderRepository(session)' "$RUNNER_TEMP/smoke-api/src/infra/db/unit_of_work.py"
           "$exe" remove orders --path "$RUNNER_TEMP/smoke-api" --yes --no-format
           test ! -e "$RUNNER_TEMP/smoke-api/src/api/routers/orders.py"
           ! grep -q "orders" "$RUNNER_TEMP/smoke-api/src/api/router.py"
+          ! grep -q "orders" "$RUNNER_TEMP/smoke-api/src/application/ports/repositories.py"
+          ! grep -q "orders" "$RUNNER_TEMP/smoke-api/src/infra/db/unit_of_work.py"
           "$exe" add amazon_trends --path "$RUNNER_TEMP/smoke-api" --no-format
           test -f "$RUNNER_TEMP/smoke-api/src/infra/adapters/amazon_trends.py"
           "$exe" agents --path "$RUNNER_TEMP/smoke-api" --offline --check
@@ -138,6 +142,14 @@ jobs:
           uv run ruff check .
           uv run ruff format --check .
           uv run pytest
+          uv run python - <<'PY'
+          from sqlalchemy.ext.asyncio import AsyncSession
+          from src.infra.db.unit_of_work import SqlAlchemyUnitOfWork
+
+          session = AsyncSession()
+          uow = SqlAlchemyUnitOfWork(session)
+          assert uow.orders.session is uow.line_items.session is session
+          PY
           db="sqlite+aiosqlite:///./e2e.db"
           uv run alembic -x url="$db" upgrade head
           uv run alembic -x url="$db" check
