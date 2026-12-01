@@ -11,6 +11,11 @@ from fastapi_scaffold_cli.generator import (
     GenerateError,
     run_command,
 )
+from fastapi_scaffold_cli.module_examples import (
+    DB_EXAMPLES,
+    NO_DB_EXAMPLES,
+    render_example,
+)
 
 MODULE_PATTERN = re.compile(r"^[a-z][a-z0-9]*(_[a-z0-9]+)*$")
 RESERVED_NAMES = frozenset(
@@ -23,6 +28,7 @@ ANCHOR_REPOSITORIES = "[scaffold:repositories]"
 SUPPORTED_PACKAGES = ("src", "app")
 REPOSITORY_PORTS = "{pkg}/application/ports/repositories"
 REPOSITORY_PORT_FILE = REPOSITORY_PORTS + "/{p}.py"
+SQL_REPOSITORY_FILE = "{pkg}/infra/repositories/{p}.py"
 
 # 共用的文件路径与职责说明。旧模块也用这些路径，remove 继续支持清理旧注册。
 COMMON_FILES = {
@@ -35,7 +41,7 @@ DB_FILES = {
     REPOSITORY_PORT_FILE: "声明用例可调用的仓储方法，具体实现位于 infra。",
     "{pkg}/domain/entities/{s}.py": "定义领域实体和实体自身的业务约束。",
     "{pkg}/infra/db/models/{s}.py": "定义 SQLAlchemy 模型和表结构，并在模型注册表登记。",
-    "{pkg}/infra/repositories/{p}.py": "实现仓储端口，处理数据库读写和 ORM 与领域实体转换。",
+    SQL_REPOSITORY_FILE: "实现仓储端口，处理数据库读写和 ORM 与领域实体转换。",
 }
 NO_DB_FILES = {
     "{pkg}/application/ports/{p}.py": "定义应用层依赖的外部能力协议。",
@@ -76,7 +82,7 @@ def check_project(project: Path) -> str:
 
 
 def repository_ports_path(project: Path, pkg: str) -> str:
-    """定位工作单元协议，兼容旧项目的单文件结构。"""
+    """定位工作单元协议，兼容旧项目的包入口与单文件结构。"""
     base = REPOSITORY_PORTS.format(pkg=pkg)
     entry = f"{base}/__init__.py"
     legacy = f"{base}.py"
@@ -85,7 +91,8 @@ def repository_ports_path(project: Path, pkg: str) -> str:
             raise GenerateError(
                 f"仓储端口路径冲突：{entry} 与 {legacy} 同时存在，请先核对这两个文件"
             )
-        return entry
+        uow = f"{base}/_unit_of_work.py"
+        return uow if (project / uow).is_file() else entry
     return legacy
 
 
@@ -402,7 +409,8 @@ def _register_repository(
             f"仓储 {name} 已注册，请检查工作单元或指定不同的 --singular"
         )
 
-    old_ports_path = None if ports_path.endswith("/__init__.py") else ports_path
+    legacy = f"{REPOSITORY_PORTS.format(pkg=pkg)}.py"
+    old_ports_path = legacy if ports_path == legacy else None
     if old_ports_path:
         package_dir = project / old_ports_path.removesuffix(".py")
         if package_dir.exists() and not package_dir.is_dir():
@@ -442,13 +450,36 @@ def add_module(
     pkg = detect_package(project)
     p, s = names.plural, names.singular
     files = COMMON_FILES | (DB_FILES if db else NO_DB_FILES)
-    created = {
-        pattern.format(pkg=pkg, p=p, s=s): json.dumps(
-            f"{names.label}模块。{role}", ensure_ascii=False
-        )
-        + "\n"
-        for pattern, role in files.items()
-    }
+    examples = DB_EXAMPLES if db else NO_DB_EXAMPLES
+    classes = {}
+    if db:
+        classes = {
+            REPOSITORY_PORT_FILE: (
+                "\nfrom typing import Protocol\n\n\n"
+                f"class {names.pascal}Repository(Protocol):\n"
+                '    """模块仓储协议。"""\n'
+            ),
+            SQL_REPOSITORY_FILE: (
+                f"\nfrom {pkg}.infra.repositories.base import SqlRepository\n\n\n"
+                f"class Sql{names.pascal}Repository(SqlRepository):\n"
+                '    """按业务实现仓储方法，使用工作单元提供的会话。"""\n'
+            ),
+        }
+    created = {}
+    for pattern, role in files.items():
+        path = pattern.format(pkg=pkg, p=p, s=s)
+        docstring = json.dumps(f"{names.label}模块。{role}", ensure_ascii=False)
+        created[path] = f"{docstring}\n{classes.get(pattern, '')}"
+        if pattern in examples:
+            created[path] += render_example(
+                examples[pattern],
+                pkg,
+                p,
+                s,
+                names.pascal,
+                indent="    " if pattern in classes else "",
+            )
+
     module_router = f"{pkg}/api/routers/{p}.py"
     module_kind = "db-ports" if db else "no-db"
     tag = json.dumps(names.label, ensure_ascii=False)
@@ -457,19 +488,6 @@ def add_module(
         f"# [scaffold:module:{module_kind}:{s}]\n"
         f'router = APIRouter(prefix="/{p}", tags=[{tag}])\n'
     )
-    if db:
-        created[REPOSITORY_PORT_FILE.format(pkg=pkg, p=p)] += (
-            "\nfrom typing import Protocol\n\n\n"
-            f"class {names.pascal}Repository(Protocol):\n"
-            '    """模块仓储协议。"""\n\n'
-            "    # TODO: 按用例需要声明仓储方法。\n"
-        )
-        created[f"{pkg}/infra/repositories/{p}.py"] += (
-            f"\nfrom {pkg}.infra.repositories.base import SqlRepository\n\n\n"
-            f"class Sql{names.pascal}Repository(SqlRepository):\n"
-            '    """按业务实现仓储方法，使用工作单元提供的会话。"""\n'
-        )
-
     conflicts = [
         rel
         for rel in created

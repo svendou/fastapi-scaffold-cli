@@ -74,17 +74,18 @@ jobs:
           grep -q "orders.router" "$RUNNER_TEMP/smoke-api/src/api/router.py"
           ports="$RUNNER_TEMP/smoke-api/src/application/ports/repositories"
           grep -Fq 'class OrderRepository(Protocol):' "$ports/orders.py"
-          grep -Fq 'orders: OrderRepository' "$ports/__init__.py"
+          grep -Fq '    # async def count(self) -> int:' "$ports/orders.py"
+          grep -Fq 'orders: OrderRepository' "$ports/_unit_of_work.py"
           grep -Fq 'self.orders = SqlOrderRepository(session)' "$RUNNER_TEMP/smoke-api/src/infra/db/unit_of_work.py"
           "$exe" remove orders --path "$RUNNER_TEMP/smoke-api" --yes --no-format
           test ! -e "$RUNNER_TEMP/smoke-api/src/api/routers/orders.py"
           ! grep -q "orders" "$RUNNER_TEMP/smoke-api/src/api/router.py"
           test ! -e "$ports/orders.py"
-          grep -Fq 'class UnitOfWork(Protocol):' "$ports/__init__.py"
-          ! grep -q "orders" "$ports/__init__.py"
+          grep -Fq 'class UnitOfWork(Protocol):' "$ports/_unit_of_work.py"
+          ! grep -q "orders" "$ports/_unit_of_work.py"
           ! grep -q "orders" "$RUNNER_TEMP/smoke-api/src/infra/db/unit_of_work.py"
           "$exe" add amazon_trends --path "$RUNNER_TEMP/smoke-api" --no-format
-          test -f "$RUNNER_TEMP/smoke-api/src/infra/adapters/amazon_trends.py"
+          grep -Fq '# class HttpAmazonTrendStatusReader:' "$RUNNER_TEMP/smoke-api/src/infra/adapters/amazon_trends.py"
           "$exe" agents --path "$RUNNER_TEMP/smoke-api" --offline --check
           "$exe" remove amazon_trends --path "$RUNNER_TEMP/smoke-api" --yes --no-format
           test ! -e "$RUNNER_TEMP/smoke-api/src/infra/adapters/amazon_trends.py"
@@ -114,9 +115,11 @@ jobs:
           import glob, sys, zipfile
           names = zipfile.ZipFile(glob.glob("out/*.whl")[0]).namelist()
           need = (
+              "fastapi_scaffold_cli/module_examples.py",
               "template/src/main.py",
               "template/AGENTS.md",
               "template/src/application/ports/repositories/__init__.py",
+              "template/src/application/ports/repositories/_unit_of_work.py",
           )
           missing = [n for n in need if not any(x.endswith(n) for x in names)]
           sys.exit(f"wheel 缺少文件: {missing}" if missing else 0)

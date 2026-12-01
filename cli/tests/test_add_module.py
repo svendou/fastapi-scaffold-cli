@@ -19,6 +19,7 @@ from fastapi_scaffold_cli.module_generator import (
 from fastapi_scaffold_cli.module_remover import apply_removal, plan_removal
 
 PORTS = "src/application/ports/repositories"
+UOW_PORT = f"{PORTS}/_unit_of_work.py"
 
 
 @pytest.fixture
@@ -105,7 +106,7 @@ def test_add_module_creates_and_registers(project: Path, db: bool) -> None:
     assert result.modified == (
         [
             "src/api/router.py",
-            f"{PORTS}/__init__.py",
+            UOW_PORT,
             "src/infra/db/unit_of_work.py",
         ]
         if db
@@ -118,7 +119,8 @@ def test_add_module_creates_and_registers(project: Path, db: bool) -> None:
         if key not in result.modified
     )
     for rel in result.created:
-        module = ast.parse(_text(project, rel))
+        source = _text(project, rel)
+        module = ast.parse(source)
         assert ast.get_docstring(module)
         expected = (
             3
@@ -131,15 +133,36 @@ def test_add_module_creates_and_registers(project: Path, db: bool) -> None:
             else 1
         )
         assert len(module.body) == expected
+        if "/dto/" in rel or "/domain/entities/" in rel or "/db/models/" in rel:
+            assert source.splitlines() == [source.strip()]
+            continue
+        declaration = module.body[-1]
+        lines = source.splitlines()
+        if isinstance(declaration, ast.ClassDef):
+            start = declaration.end_lineno + 1
+            prefix = "    #"
+        else:
+            start = 2  # 文件说明和空行之后
+            prefix = "#"
+        assert lines[start].startswith(f"{prefix} 示例："), rel
+        example = []
+        for line in lines[start + 1 :]:
+            if not line.startswith(prefix):
+                break
+            example.append(line.removeprefix(prefix).removeprefix(" "))
+        assert ast.parse("\n".join(example), filename=rel).body
 
     if db:
-        protocol = ast.parse(_text(project, f"{PORTS}/amazon_threads.py")).body[-1]
+        protocol_source = _text(project, f"{PORTS}/amazon_threads.py")
+        assert "TODO" not in protocol_source
+        protocol = ast.parse(protocol_source).body[-1]
         assert isinstance(protocol, ast.ClassDef)
         assert protocol.name == "AmazonThreadRepository"
         assert isinstance(protocol.bases[0], ast.Name)
         assert protocol.bases[0].id == "Protocol"
         assert len(protocol.body) == 1 and ast.get_docstring(protocol)
-        ports = _text(project, f"{PORTS}/__init__.py")
+        assert "class UnitOfWork" not in _text(project, f"{PORTS}/__init__.py")
+        ports = _text(project, UOW_PORT)
         assert (
             "from src.application.ports.repositories.amazon_threads import AmazonThreadRepository"
             in ports
@@ -222,7 +245,7 @@ def test_missing_anchor_writes_nothing(project: Path) -> None:
 
 
 def test_db_requires_repository_anchor_before_writing(project: Path) -> None:
-    ports = project / f"{PORTS}/__init__.py"
+    ports = project / UOW_PORT
     ports.write_text(
         ports.read_text(encoding="utf-8").replace(ANCHOR_UOW_ATTRS, "removed"),
         encoding="utf-8",
@@ -237,13 +260,19 @@ def test_db_requires_repository_anchor_before_writing(project: Path) -> None:
     ]
 
 
-def test_db_add_moves_old_ports_and_preserves_imports(project: Path) -> None:
+@pytest.mark.parametrize("flat", [False, True])
+def test_db_add_preserves_legacy_ports_imports(project: Path, flat: bool) -> None:
     entry = project / f"{PORTS}/__init__.py"
-    old = project / f"{PORTS}.py"
+    old = project / f"{PORTS}.py" if flat else entry
+    relative = "." if flat else ".."
+    (project / UOW_PORT).unlink()
+    if flat:
+        entry.unlink()
+        entry.parent.rmdir()
     old.write_text(
         '"""原有项目的仓储协议。"""\n\n'
         "from typing import Protocol\n\n"
-        "from .marker import Marker\n\n\n"
+        f"from {relative}marker import Marker\n\n\n"
         "class LegacyRepository(Protocol):\n"
         "    async def get(self) -> Marker: ...\n\n\n"
         "class UnitOfWork(Protocol):\n"
@@ -252,20 +281,19 @@ def test_db_add_moves_old_ports_and_preserves_imports(project: Path) -> None:
         encoding="utf-8",
     )
     old_text = old.read_text(encoding="utf-8")
-    entry.unlink()
-    entry.parent.rmdir()
-    ports = old.parent
+    ports = entry.parent.parent
     # CLI 测试环境不安装生成项目的依赖。隔离仓储端口，避免导入 LLM 端口及 Pydantic。
     (ports / "__init__.py").write_text('"""测试项目的端口。"""\n', encoding="utf-8")
     (ports / "marker.py").write_text("Marker = int\n", encoding="utf-8")
     names = build_names("orders", None, None)
     before = _snapshot(project)
     plan = add_module(project, names, dry_run=True)
-    assert any(f"{PORTS}.py 迁至 {PORTS}/__init__.py" in note for note in plan.notes)
+    moved = f"{PORTS}.py 迁至 {PORTS}/__init__.py"
+    assert any(moved in note for note in plan.notes) == flat
     assert _snapshot(project) == before
 
     add_module(project, names, fmt=False)
-    assert not old.exists()
+    assert not (project / f"{PORTS}.py").exists()
     subprocess.run(
         [
             sys.executable,
@@ -282,7 +310,7 @@ def test_db_add_moves_old_ports_and_preserves_imports(project: Path) -> None:
     apply_removal(plan_removal(project, "orders"), fmt=False)
     assert not (entry.parent / "orders.py").exists()
     assert entry.read_text(encoding="utf-8") == old_text.replace(
-        "from .marker", "from ..marker"
+        f"from {relative}marker", "from ..marker"
     )
 
 

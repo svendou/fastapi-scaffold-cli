@@ -100,7 +100,7 @@ def _legacy_crud_migration(
     result = add_module(project, build_names(module, None, None), fmt=False)
     ports = project / "src/application/ports/repositories"
     protocol = build_names(module, None, None).pascal + "Repository"
-    entry = ports / "__init__.py"
+    entry = ports / "_unit_of_work.py"
     entry.write_text(
         entry.read_text(encoding="utf-8").replace(
             f"from src.application.ports.repositories.{module} import {protocol}",

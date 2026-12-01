@@ -36,7 +36,8 @@ def app_project(tmp_path: Path) -> Path:
         text = path.read_text(encoding="utf-8")
         path.write_text(_IMPORT.sub(r"\1\2 app.", text), encoding="utf-8")
     ports = target / "app/application/ports/repositories"
-    (ports / "__init__.py").rename(ports.with_suffix(".py"))
+    (ports / "__init__.py").unlink()
+    (ports / "_unit_of_work.py").rename(ports.with_suffix(".py"))
     ports.rmdir()
     return target
 

@@ -116,8 +116,9 @@ RequestContextMiddleware   生成/透传 X-Request-ID，访问日志，未捕获
 
 ## 4. 项目与模块操作
 
-本节以 CLI **v0.3.5** 为准，可用 `fastapi-scaffold --version` 核对。
+本节以 CLI **v0.3.6** 为准，可用 `fastapi-scaffold --version` 核对。
 
+- v0.3.5 的数据库模块已按模块名生成独立的仓储协议，`UnitOfWork` 声明在 `repositories/__init__.py`。
 - v0.3.3 的 `add --db` 新建 7 个文件，仓储协议和工作单元都注册在 `ports/repositories.py`。
 - v0.3.1–v0.3.2 只注册路由，数据库仓储由业务接入。
 - v0.3.0 默认生成无数据库查询样板，`add --db` 生成 CRUD 和建表迁移。v0.2.1–v0.2.9 的 `add` 默认生成数据库 CRUD 和建表迁移。
@@ -155,11 +156,11 @@ RequestContextMiddleware   生成/透传 X-Request-ID，访问日志，未捕获
 
 `add --db orders` 新建 8 个文件，包括路由、DTO、用例、测试、领域实体 `src/domain/entities/order.py`、ORM 模型 `src/infra/db/models/order.py`、仓储协议 `src/application/ports/repositories/orders.py` 和 SQL 仓储 `src/infra/repositories/orders.py`。
 
-每个文件顶部写明职责。两种命令都初始化模块的 `APIRouter`，并在 `src/api/router.py` 注册。
+每个文件顶部写明职责。DTO、领域实体和 ORM 模型文件只保留职责说明。路由、用例、端口、仓储、适配器和测试文件附带注释版参考用例，已有类的示例放在类的职责说明下面，其余示例放在文件开头。需要采用示例时，按注释装配依赖并补齐业务逻辑。两种命令都初始化模块的 `APIRouter`，并在 `src/api/router.py` 注册。
 
-`--db` 按模块名建立仓储协议文件，先生成带职责说明和 TODO 的 `OrderRepository` 类。它在 `src/application/ports/repositories/__init__.py` 注册 `UnitOfWork.orders`，在 `src/infra/db/unit_of_work.py` 用当前会话创建 `SqlOrderRepository`。用例通过 `uow.orders` 调用业务补齐的仓储方法。
+`--db` 按模块名建立仓储协议文件，`OrderRepository` 起初只有职责说明，按用例需要补充方法签名。新项目在 `src/application/ports/repositories/_unit_of_work.py` 注册 `UnitOfWork.orders`，包入口负责导出 `UnitOfWork`。数据库层在 `src/infra/db/unit_of_work.py` 用当前会话创建 `SqlOrderRepository`。用例通过 `uow.orders` 调用仓储方法。
 
-旧项目首次成功新增 `--db` 模块时，原 `ports/repositories.py` 移入 `ports/repositories/__init__.py`。已有协议及其导入路径保留，新增协议各用同名文件。可先用 `--dry-run` 查看这次移动。
+已有项目继续使用原有的 `UnitOfWork` 注册位置。仍使用 `ports/repositories.py` 的项目首次新增 `--db` 模块时，该文件会移入 `ports/repositories/__init__.py`。已有协议及其导入路径保留，可先用 `--dry-run` 查看这次移动。
 
 ### 4.3 生成之后必须做（AI 的工作）
 
@@ -181,7 +182,7 @@ RequestContextMiddleware   生成/透传 X-Request-ID，访问日志，未捕获
 
 ### 4.5 删除业务模块：remove
 
-保留模块路由中的 `# [scaffold:module:...]` 标记。`remove` 按它识别模块文件和自动注册项。从 v0.3.3 起，数据库模块的仓储协议和工作单元注册也会撤销。v0.3.5 生成的模块会删除独立的仓储协议文件，共用的包入口会保留。手动添加的依赖、模型注册和引用由开发者检查和清理。
+保留模块路由中的 `# [scaffold:module:...]` 标记。`remove` 按它识别模块文件和自动注册项。从 v0.3.3 起，数据库模块的仓储协议和工作单元注册也会撤销。对 v0.3.5 起生成的模块，`remove` 会删除该模块独立的仓储协议文件。手动添加的依赖、模型注册和引用由开发者检查和清理。
 
 AI 按下面的顺序做（删除不可逆，**必须先让用户确认**）：
 
