@@ -3,7 +3,8 @@
 #   worker   ARQ 后台任务进程（可选，需要 Redis）：在 .env 设置 COMPOSE_PROFILES=worker 后才会启动
 #   migrate  一次性数据库迁移，由 deploy.sh 在切换新版本前执行；未启用数据库时自动跳过
 #
-# 数据库与 Redis 由你自行提供：在 .env 中设置 DATABASE__ENABLED / DATABASE__URL、REDIS__ENABLED / REDIS__URL。
+# 数据库与 Redis 由你自行提供：开关在 config.toml 的 [database] / [redis] enabled，
+# 连接地址在 .env 的 DATABASE__URL / REDIS__URL（通过下面的 env_file 传给容器）。
 # 它们运行在宿主机上时，容器内的 localhost 指向容器自己，请把地址写成 host.docker.internal
 # （下面的 extra_hosts 已让 Linux 也支持这个主机名），或直接写宿主机 / 数据库服务器的 IP。
 

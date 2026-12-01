@@ -31,8 +31,7 @@ async def get_uow(request: Request) -> AsyncIterator[UnitOfWork]:
     session_factory = request.app.state.session_factory
     if session_factory is None:
         raise FeatureDisabledError(
-            "数据库未启用：在 config.toml 设置 [database] enabled = true，"
-            "并在 .env 配置 DATABASE__URL"
+            "数据库未启用：在 config.toml 的 [database] 中设置 enabled = true，并在 .env 中填写 DATABASE__URL"
         )
     # 退出时关闭 Session，未 commit 的修改自动回滚
     async with session_factory() as session:

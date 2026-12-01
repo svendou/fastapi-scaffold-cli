@@ -81,6 +81,7 @@ async def test_app_runs_without_database() -> None:
         assert r.status_code == 503
         body = r.json()
         assert body["code"] == "FEATURE_DISABLED"
+        assert "config.toml" in body["message"]
         assert "DATABASE__URL" in body["message"]
 
 

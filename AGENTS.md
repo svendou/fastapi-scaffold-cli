@@ -306,9 +306,10 @@ fastapi-scaffold new ./order-service --title "订单服务" --port 18090
 ## 5. 关键约定
 
 **数据库与 Redis**：默认都不使用（`config.toml` 中 `enabled = false`），关闭时应用完全不连接它们、也不需要填写地址。项目**只负责连接和使用**：不创建、不启动数据库，应用启动时也不建表；库和表由使用者准备与管理。
-- 开启数据库：`.env` 设置 `DATABASE__ENABLED=true` 和 `DATABASE__URL`。PostgreSQL 用 `postgresql+asyncpg://user:password@host:5432/dbname`，MySQL 用 `mysql+aiomysql://user:password@host:3306/dbname?charset=utf8mb4`；写成不带异步驱动的地址（如 `mysql://`）时启动即报错并给出正确写法
-- 开启 Redis：`.env` 设置 `REDIS__ENABLED=true` 和 `REDIS__URL`。未开启时缓存 / 限流 / 任务队列在进程内实现（单进程有效）
+- 开启数据库：在 `config.toml` 的 `[database]` 中设置 `enabled = true`，在 `.env` 中填写 `DATABASE__URL`。PostgreSQL 用 `postgresql+asyncpg://user:password@host:5432/dbname`，MySQL 用 `mysql+aiomysql://user:password@host:3306/dbname?charset=utf8mb4`；写成不带异步驱动的地址（如 `mysql://`）时启动即报错并给出正确写法
+- 开启 Redis：在 `config.toml` 的 `[redis]` 中设置 `enabled = true`，在 `.env` 中填写 `REDIS__URL`。未开启时缓存 / 限流 / 任务队列在进程内实现（单进程有效）
 - 开关打开但没填地址，启动时直接报错，不会带着错误配置运行
+- 分工：`config.toml` 只放开关与不敏感的参数（可提交 git）；连接地址含账号密码，只放 `.env`（不提交 git）
 - 数据库未开启时，依赖数据库的接口（认证、业务模块）返回 503 `FEATURE_DISABLED`，并在消息中说明如何开启
 - 迁移：部署时只有 `database.migrate_on_deploy = true` 才自动执行（默认 `false`，连接已有的线上库时不会改动表结构）；需要时手动执行，见第 9 节
 - AI 不要替用户启动、创建或部署数据库 / Redis，也不要往 compose 里加数据库服务；只修改连接配置
@@ -402,7 +403,7 @@ fastapi-scaffold new ./order-service --title "订单服务" --port 18090
 
 ## 10. 部署
 
-服务器（Linux + Docker Compose v2）。**只部署应用本身**，数据库 / Redis 由你自行提供并在 `.env` 中配置地址；它们在宿主机上时，容器内地址写 `host.docker.internal`。
+服务器（Linux + Docker Compose v2）。**只部署应用本身**，数据库 / Redis 由你自行提供：在 `config.toml` 中开启，在 `.env` 中配置地址；它们在宿主机上时，容器内地址写 `host.docker.internal`。
 
 ```bash
 ./deploy.sh deploy             # 构建 → 迁移（仅 migrate_on_deploy=true 时）→ 切换 → 健康检查，失败自动回滚

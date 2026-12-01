@@ -26,7 +26,7 @@ def _database_url() -> str:
     database = get_settings().database
     if not database.enabled or database.url is None:
         raise SystemExit(
-            "数据库未启用：在 config.toml 设置 [database] enabled = true 并在 .env 配置 DATABASE__URL，"
+            "数据库未启用：在 config.toml 的 [database] 中设置 enabled = true，并在 .env 中填写 DATABASE__URL，"
             "或用 alembic -x url=... 临时指定"
         )
     return database.url.get_secret_value()

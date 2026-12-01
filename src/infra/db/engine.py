@@ -12,7 +12,7 @@ from src.config.settings import DatabaseSettings
 
 def create_engine(settings: DatabaseSettings) -> AsyncEngine:
     if settings.url is None:
-        raise RuntimeError("数据库地址未配置（DATABASE__URL）")
+        raise RuntimeError("数据库地址未配置（.env 中的 DATABASE__URL）")
     url = settings.url.get_secret_value()
     if url.startswith("sqlite"):
         # SQLite 仅用于测试 / 本地体验，不支持连接池参数

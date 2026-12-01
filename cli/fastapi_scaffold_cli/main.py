@@ -214,7 +214,7 @@ def _run_new(args: argparse.Namespace) -> int:
         "  uv sync\n"
         "  uv run python -m src.main\n"
         "  fastapi-scaffold add orders --label 订单   # 新增业务模块\n"
-        "\n数据库 / Redis 默认不使用；需要时在 .env 中开启并填写连接地址（见 README.md）\n"
+        "\n数据库 / Redis 默认不使用；需要时在 config.toml 中开启，在 .env 中填写连接地址（见 README.md）\n"
         "开发规范见 AGENTS.md（AI 编码助手会自动读取）"
     )
     return 0
@@ -267,7 +267,7 @@ def _run_add(args: argparse.Namespace) -> int:
         if not database_enabled(args.path.resolve()):
             print(
                 "\n注意：这个项目还没有启用数据库，该模块的接口会返回 503。\n"
-                "  需要时在 .env 设置 DATABASE__ENABLED=true 和 DATABASE__URL；\n"
+                "  需要时在 config.toml 的 [database] 中设置 enabled = true，并在 .env 中填写 DATABASE__URL；\n"
                 "  表结构由本项目管理时，再执行 uv run alembic upgrade head 建表"
             )
     return 0

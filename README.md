@@ -144,14 +144,23 @@ uv sync
 uv run python -m src.main                # http://localhost:18089/docs
 ```
 
-需要数据库 / Redis 时，在项目的 `.env` 中填写（默认都关闭，关闭时完全不连接）：
+需要数据库 / Redis 时（默认都关闭，关闭时完全不连接）：
+
+1. 在项目的 `config.toml` 中打开开关：
+
+```toml
+[database]
+enabled = true
+
+[redis]
+enabled = true
+```
+
+2. 在项目的 `.env` 中填写连接地址（含密码，`.env` 不提交 git）：
 
 ```bash
-DATABASE__ENABLED=true
 DATABASE__URL=postgresql+asyncpg://user:password@host:5432/dbname
 # MySQL：DATABASE__URL=mysql+aiomysql://user:password@host:3306/dbname?charset=utf8mb4
-
-REDIS__ENABLED=true
 REDIS__URL=redis://:password@host:6379/0
 ```
 

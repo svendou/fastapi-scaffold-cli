@@ -40,9 +40,8 @@ access_token_expire_minutes = 30
 refresh_token_expire_days = 7
 bcrypt_rounds = 12
 
-# ---- 数据库：默认关闭。需要时改为 true，并在 .env 配置 DATABASE__URL（含密码，不写在这里）
-#   PostgreSQL：postgresql+asyncpg://user:password@host:5432/dbname
-#   MySQL：     mysql+aiomysql://user:password@host:3306/dbname?charset=utf8mb4
+# ---- 数据库：默认关闭，关闭时完全不连接。需要时把 enabled 改为 true，
+#      并在 .env 中填写 DATABASE__URL（连接地址含密码，不写在这里）
 [database]
 enabled = false
 migrate_on_deploy = false         # 部署时是否自动迁移；连接已有的线上库时保持 false，表结构由本项目管理时改为 true
@@ -52,7 +51,8 @@ pool_timeout = 30
 pool_recycle = 1800
 echo = false
 
-# ---- Redis：默认关闭，缓存 / 限流 / 任务队列在进程内实现。需要时改为 true，并在 .env 配置 REDIS__URL
+# ---- Redis：默认关闭，缓存 / 限流 / 任务队列在进程内实现。需要时把 enabled 改为 true，
+#      并在 .env 中填写 REDIS__URL
 [redis]
 enabled = false
 max_connections = 50

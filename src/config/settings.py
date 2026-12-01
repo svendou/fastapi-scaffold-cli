@@ -78,7 +78,8 @@ class DatabaseSettings(BaseModel):
     """数据库默认关闭。开启后必须提供连接地址，项目不负责部署数据库。"""
 
     enabled: bool = False
-    # 例：postgresql+asyncpg://user:password@host:5432/dbname（含密码，放 .env 的 DATABASE__URL）
+    # 开关在 config.toml；地址含密码，在 .env 的 DATABASE__URL 中填写，
+    # 例：postgresql+asyncpg://user:password@host:5432/dbname
     url: SecretStr | None = None
     # 部署时（deploy.sh）是否自动执行迁移。默认关闭：连接已有的线上库时不会被改动表结构；
     # 表结构由本项目的 alembic 管理时再开启。应用启动本身从不建表
@@ -95,7 +96,7 @@ class RedisSettings(BaseModel):
     开启后必须提供连接地址，项目不负责部署 Redis。"""
 
     enabled: bool = False
-    # 例：redis://:password@host:6379/0（含密码，放 .env 的 REDIS__URL）
+    # 开关在 config.toml；地址在 .env 的 REDIS__URL 中填写，例：redis://:password@host:6379/0
     url: SecretStr | None = None
     max_connections: int = 50
     socket_timeout: float = 5
@@ -179,14 +180,14 @@ class Settings(BaseSettings):
         # 开关打开就必须给出连接地址，避免带着占位地址启动后才在请求时报错
         if self.database.enabled and not _has_value(self.database.url):
             raise ValueError(
-                "database.enabled=true 时必须配置数据库地址：在 .env 设置 DATABASE__URL，"
+                "database.enabled=true 时必须配置数据库地址：在 .env 中填写 DATABASE__URL，"
                 "如 postgresql+asyncpg://user:password@host:5432/dbname"
             )
         if self.database.enabled:
             _check_database_url(self.database.url.get_secret_value())
         if self.redis.enabled and not _has_value(self.redis.url):
             raise ValueError(
-                "redis.enabled=true 时必须配置 Redis 地址：在 .env 设置 REDIS__URL，"
+                "redis.enabled=true 时必须配置 Redis 地址：在 .env 中填写 REDIS__URL，"
                 "如 redis://:password@host:6379/0"
             )
         if self.app.env == "prod":
@@ -214,7 +215,8 @@ def _check_database_url(url: str) -> None:
         return
     examples = "；".join(SUPPORTED_DATABASE_SCHEMES.values())
     raise ValueError(
-        f"DATABASE__URL 使用了不支持的驱动 {scheme!r}，必须使用异步驱动，例如：{examples}"
+        f"数据库地址（.env 中的 DATABASE__URL）使用了不支持的驱动 {scheme!r}，"
+        f"必须使用异步驱动，例如：{examples}"
     )
 
 

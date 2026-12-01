@@ -107,14 +107,23 @@ uv run python -m src.main
 
 ## 数据库 / Redis（默认不使用，按需开启）
 
-项目只负责连接和使用，不会创建或启动数据库，启动时也不会建表。需要时在 `.env` 中填写：
+项目只负责连接和使用，不会创建或启动数据库，启动时也不会建表。需要时：
+
+1. 在 `config.toml` 中打开开关：
+
+```toml
+[database]
+enabled = true
+
+[redis]
+enabled = true
+```
+
+2. 在 `.env` 中填写连接地址：
 
 ```bash
-DATABASE__ENABLED=true
 DATABASE__URL=postgresql+asyncpg://user:password@host:5432/dbname
-# MySQL：mysql+aiomysql://user:password@host:3306/dbname?charset=utf8mb4
-
-REDIS__ENABLED=true
+# MySQL：DATABASE__URL=mysql+aiomysql://user:password@host:3306/dbname?charset=utf8mb4
 REDIS__URL=redis://:password@host:6379/0
 ```
 
