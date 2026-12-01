@@ -35,16 +35,21 @@ DB_EXAMPLES = {
             return await self.session.scalar(statement) or 0
     """,
     "tests/test_{p}.py": """
-        导入模型供 SQLite 测试夹具建表，再验证空表的查询结果。
+        用 SQLite 测试夹具写入一条记录，再验证查询结果。
+        from fastapi import FastAPI
         from httpx import AsyncClient
 
-        from {pkg}.infra.db.models.{s} import {name}Model  # noqa: F401
+        from {pkg}.infra.db.models.{s} import {name}Model
 
-        async def test_count_{p}(client: AsyncClient) -> None:
+        async def test_count_{p}(app: FastAPI, client: AsyncClient) -> None:
+            async with app.state.session_factory() as session:
+                session.add({name}Model())
+                await session.commit()
+
             response = await client.get("/api/v1/{p}/count")
             assert response.status_code == 200
             assert response.json()["code"] == "OK"
-            assert response.json()["data"] == 0
+            assert response.json()["data"] == 1
     """,
 }
 

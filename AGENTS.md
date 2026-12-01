@@ -116,7 +116,7 @@ RequestContextMiddleware   生成/透传 X-Request-ID，访问日志，未捕获
 
 ## 4. 项目与模块操作
 
-本节以 CLI **v0.3.6** 为准，可用 `fastapi-scaffold --version` 核对。
+本节以 CLI **v0.3.7** 为准，可用 `fastapi-scaffold --version` 核对。
 
 - v0.3.5 的数据库模块已按模块名生成独立的仓储协议，`UnitOfWork` 声明在 `repositories/__init__.py`。
 - v0.3.3 的 `add --db` 新建 7 个文件，仓储协议和工作单元都注册在 `ports/repositories.py`。

@@ -183,9 +183,9 @@ fastapi-scaffold add amazon_trends --dry-run         # 预览生成和注册
 
 默认创建路由、DTO、用例、端口、适配器和测试，共 6 个文件。从 v0.3.5 起，`--db` 创建路由、DTO、用例、实体、ORM 模型、仓储协议、SQL 仓储和测试，共 8 个文件。
 
-每个文件顶部写明职责，DTO、领域实体和 ORM 模型文件只留职责说明。从 v0.3.6 起，其他业务文件附带注释版参考用例。无数据库模块演示查询上游状态，数据库模块演示查询记录总数。路由文件初始化 `APIRouter` 并注册到总路由。
+每个文件顶部写明职责，DTO、领域实体和 ORM 模型文件只留职责说明。从 v0.3.7 起，其他业务文件附带注释版参考用例。无数据库模块演示查询上游状态，数据库模块演示查询记录总数。路由文件初始化 `APIRouter` 并注册到总路由。
 
-从 v0.3.3 起，`--db` 会把仓储接入 `UnitOfWork`。v0.3.5 起协议按模块名放在 `src/application/ports/repositories/`，例如 `orders.py`。v0.3.6 的新项目将 `UnitOfWork` 声明放在同目录的 `_unit_of_work.py`。接口处理、仓储方法、ORM 模型和迁移由业务实现。
+从 v0.3.3 起，`--db` 会把仓储接入 `UnitOfWork`。v0.3.5 起协议按模块名放在 `src/application/ports/repositories/`，例如 `orders.py`。从 v0.3.7 起，新项目将 `UnitOfWork` 声明放在同目录的 `_unit_of_work.py`。接口处理、仓储方法、ORM 模型和迁移由业务实现。
 
 完整参数见 `fastapi-scaffold add --help`。常用命令见生成项目的 `AGENTS.md` 第 4.0 节。
 
