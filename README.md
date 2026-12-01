@@ -203,15 +203,16 @@ fastapi-scaffold remove orders --purge-migration    # 旧版生成的迁移从�
 
 ### 更新项目规范：agents
 
-`agents` 从 v0.3.0 起可用。在已有项目根目录运行：
+从 v0.3.2 起，`agents` 默认从 GitHub `main` 下载最新的 `AGENTS.md`。仓库更新文档后，已安装的 CLI 可以直接获取。在项目根目录运行：
 
 ```bash
-fastapi-scaffold agents          # 预览项目规范与当前 CLI 内置规范的差异
+fastapi-scaffold agents          # 联网获取并预览差异
 fastapi-scaffold agents --check  # 有差异时退出码为 1
-fastapi-scaffold agents --write  # 使用内置规范替换整个 AGENTS.md
+fastapi-scaffold agents --write  # 用联网获取的规范替换整个 AGENTS.md
+fastapi-scaffold agents --offline  # 使用 CLI 内置规范，可搭配 --check 或 --write
 ```
 
-`agents` 读取当前 CLI 随附的文档。GitHub `main` 上单独发布的文档修改会随下一次打包进入 CLI。`agents` 可离线运行，用 `--path` 指定项目目录。项目已有自定义规范时，先看差异再决定是否替换。
+v0.3.0 和 v0.3.1 的 `agents` 只读取当时打包的文档。项目已有自定义规范时，先看差异再决定是否替换。可用 `--path` 指定项目目录。
 
 ### 更新工具：update
 

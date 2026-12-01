@@ -2,7 +2,7 @@ from dataclasses import replace
 from pathlib import Path
 
 import pytest
-from fastapi_scaffold_cli import generator
+from fastapi_scaffold_cli import generator, updater
 from fastapi_scaffold_cli.generator import GenerateError, ProjectOptions, generate
 from fastapi_scaffold_cli.main import main
 from fastapi_scaffold_cli.template_files import iter_template_files
@@ -100,26 +100,65 @@ def test_cli_entry(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
 
 
 def test_agents_previews_before_replacing_managed_doc(
-    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     target = tmp_path / "order-service"
     generate(_opts(target))
     agents = target / "AGENTS.md"
     readme = target / "README.md"
     readme_before = readme.read_bytes()
-    expected = agents.read_text(encoding="utf-8")
+    bundled = agents.read_text(encoding="utf-8")
+    remote = "# AGENTS.md\n\n仓库规范更新。\n\nfastapi-app 使用端口 18089。\n"
+
+    def get_latest(url: str, timeout: float) -> bytes:
+        assert url.startswith(
+            "https://raw.githubusercontent.com/svendou/fastapi-scaffold-cli/refs/heads/main/AGENTS.md?sync="
+        )
+        return remote.encode()
+
+    monkeypatch.setattr(updater, "http_get", get_latest)
     args = ["agents", "--path", str(target)]
-    assert main([*args, "--check"]) == 0
+    assert main([*args, "--offline", "--check"]) == 0
+    assert main([*args, "--check"]) == 1
 
     agents.write_text("# 本地规则\n", encoding="utf-8")
     assert main([*args, "--check"]) == 1
     assert main(args) == 0
-    assert "-# 本地规则" in capsys.readouterr().out
+    output = capsys.readouterr().out
+    assert "-# 本地规则" in output
+    assert "+仓库规范更新。" in output
     assert agents.read_text(encoding="utf-8") == "# 本地规则\n"
 
     assert main([*args, "--write"]) == 0
-    assert agents.read_text(encoding="utf-8") == expected
+    assert agents.read_text(encoding="utf-8") == remote.replace(
+        "fastapi-app", "order-service"
+    ).replace("18089", "19001")
+    assert main([*args, "--check"]) == 0
+    remote = remote.replace("仓库规范更新", "仓库文档再次更新")
+    assert main([*args, "--check"]) == 1
     assert readme.read_bytes() == readme_before
+
+    assert main([*args, "--offline", "--write"]) == 0
+    assert agents.read_text(encoding="utf-8") == bundled
+
+
+@pytest.mark.parametrize("response", [OSError("network down"), b"<html>error</html>"])
+def test_agents_does_not_write_when_remote_document_is_unavailable(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, response: OSError | bytes
+) -> None:
+    target = tmp_path / "order-service"
+    generate(_opts(target))
+    path = target / "AGENTS.md"
+    before = path.read_bytes()
+
+    def broken_download(url: str, timeout: float) -> bytes:
+        if isinstance(response, OSError):
+            raise response
+        return response
+
+    monkeypatch.setattr(updater, "http_get", broken_download)
+    assert main(["agents", "--path", str(target), "--write"]) == 1
+    assert path.read_bytes() == before
 
 
 def test_cli_command_in_docs_is_not_rewritten(tmp_path: Path) -> None:

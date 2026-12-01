@@ -57,9 +57,10 @@ _EXAMPLES = {
   fastapi-scaffold skills --diff         # 显示与上游规范的差异，不写文件
   fastapi-scaffold skills --mirror       # GitHub 访问慢时使用加速源""",
     "agents": """示例（在项目根目录执行）：
-  fastapi-scaffold agents                # 预览差异
+  fastapi-scaffold agents                # 联网获取最新规范并预览差异
   fastapi-scaffold agents --check        # 检查是否有更新
-  fastapi-scaffold agents --write        # 用当前 CLI 的规范替换 AGENTS.md""",
+  fastapi-scaffold agents --write        # 用仓库 main 上的规范替换 AGENTS.md
+  fastapi-scaffold agents --offline      # 使用当前 CLI 内置的规范""",
     "update": """示例：
   fastapi-scaffold update                # 更新到最新版
   fastapi-scaffold update --check        # 只检查
@@ -246,9 +247,12 @@ def build_parser() -> tuple[
         help="使用加速源下载（默认 gh-proxy.com，也可指定地址），失败时回退直连",
     )
 
-    agents = command("agents", "预览或更新项目 AGENTS.md（使用当前 CLI 的内置规范）")
+    agents = command("agents", "联网预览或更新项目 AGENTS.md")
     agents.add_argument(
         "--path", type=Path, default=Path.cwd(), metavar="目录", help="项目根目录"
+    )
+    agents.add_argument(
+        "--offline", action="store_true", help="使用当前 CLI 内置的规范"
     )
     agents_action = agents.add_mutually_exclusive_group()
     agents_action.add_argument(
@@ -433,35 +437,64 @@ def _run_update(args: argparse.Namespace) -> int:
 
 def _run_agents(args: argparse.Namespace) -> int:
     from difflib import unified_diff
+    from http.client import HTTPException
+    from shutil import copymode
+    from tempfile import TemporaryDirectory
+    from time import time_ns
 
-    from fastapi_scaffold_cli.generator import GenerateError, render_agents
+    from fastapi_scaffold_cli.generator import (
+        GenerateError,
+        find_template_dir,
+        render_agents,
+    )
     from fastapi_scaffold_cli.module_generator import detect_package
+    from fastapi_scaffold_cli.updater import REPO, http_get
 
     project = args.path.resolve()
     detect_package(project)
     path = project / "AGENTS.md"
+    source = "CLI 内置规范" if args.offline else "GitHub main"
     try:
         exists = path.exists()
         current = path.read_text(encoding="utf-8") if exists else ""
-        updated = render_agents(project)
+        if args.offline:
+            template = (find_template_dir() / path.name).read_text(encoding="utf-8")
+        else:
+            # 使用独立 URL 避免复用 CDN 缓存下的旧文档。
+            url = f"https://raw.githubusercontent.com/{REPO}/refs/heads/main/AGENTS.md?sync={time_ns()}"
+            try:
+                template = http_get(url, 15).decode("utf-8-sig")
+            except (OSError, HTTPException, UnicodeError) as exc:
+                raise GenerateError(
+                    f"无法拉取 {source} 的 AGENTS.md：{exc}。如需使用内置规范，可加 --offline"
+                ) from exc
+            if not template.startswith("# AGENTS.md"):
+                raise GenerateError(f"{source} 返回的内容缺少 AGENTS.md 标题")
+        updated = render_agents(project, template.replace("\r\n", "\n"))
         if exists and current == updated:
-            print("AGENTS.md 已是当前 CLI 内置版本")
+            print(f"AGENTS.md 与 {source} 一致")
         elif args.check:
-            print("AGENTS.md 与当前 CLI 内置版本有差异")
+            print(f"AGENTS.md 与 {source} 有差异")
             return 1
         elif args.write:
-            path.write_text(updated, encoding="utf-8", newline="")
-            print(f"已更新 {path}")
+            with TemporaryDirectory(dir=project) as staging:
+                candidate = Path(staging) / path.name
+                candidate.write_text(updated, encoding="utf-8", newline="")
+                if exists:
+                    copymode(path, candidate)
+                candidate.replace(path)
+            print(f"已用 {source} 更新 {path}")
         else:
             for line in unified_diff(
                 current.splitlines(),
                 updated.splitlines(),
                 fromfile="AGENTS.md（当前项目）",
-                tofile="AGENTS.md（当前 CLI）",
+                tofile=f"AGENTS.md（{source}）",
                 lineterm="",
             ):
                 print(line)
-            print("\n确认差异后可用 fastapi-scaffold agents --write 应用更新")
+            offline = " --offline" if args.offline else ""
+            print(f"\n确认差异后可用 fastapi-scaffold agents --write{offline} 应用更新")
     except (OSError, UnicodeError) as exc:
         raise GenerateError(f"无法读取或更新 {path}：{exc}") from exc
     return 0

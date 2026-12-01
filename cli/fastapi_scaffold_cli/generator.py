@@ -56,8 +56,8 @@ def _replace_tokens(text: str, opts: ProjectOptions) -> str:
     )
 
 
-def render_agents(project: Path) -> str:
-    """渲染 CLI 内置规范，沿用已有项目的名称、展示名和端口。"""
+def render_agents(project: Path, template: str) -> str:
+    """渲染项目规范，沿用已有项目的名称、展示名和端口。"""
     try:
         metadata = tomllib.loads(
             (project / "pyproject.toml").read_text(encoding="utf-8")
@@ -67,14 +67,13 @@ def render_agents(project: Path) -> str:
     except (OSError, KeyError, tomllib.TOMLDecodeError) as exc:
         raise GenerateError(f"无法读取 {project} 的项目名称或配置：{exc}") from exc
 
-    template = find_template_dir() / "AGENTS.md"
     opts = ProjectOptions(
         target=project,
         name=name,
         title=config.get("app", {}).get("name", TEMPLATE_TITLE),
         port=config.get("server", {}).get("port", int(TEMPLATE_PORT)),
     )
-    return _replace_tokens(template.read_text(encoding="utf-8"), opts)
+    return _replace_tokens(template, opts)
 
 
 def _copy_template(template: Path, opts: ProjectOptions) -> int:
@@ -137,7 +136,7 @@ fastapi-scaffold add amazon_trends         # 无数据库模块骨架
 fastapi-scaffold add --db orders --label 订单  # 数据库模块骨架
 ```
 
-升级 CLI 后，运行 `fastapi-scaffold agents` 预览规范更新，运行 `fastapi-scaffold agents --write` 更新本项目的 `AGENTS.md`。
+运行 `fastapi-scaffold agents` 联网预览规范更新，确认后用 `fastapi-scaffold agents --write` 更新本项目的 `AGENTS.md`。
 详见 [AGENTS.md](AGENTS.md) 第 4 节。
 
 ## 数据库 / Redis（默认不使用，按需开启）
