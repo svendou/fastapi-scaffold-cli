@@ -185,7 +185,7 @@ fastapi-scaffold add amazon_trends --dry-run         # 预览生成和注册
 
 每个文件顶部写明职责。路由文件初始化 `APIRouter` 并注册到总路由，接口处理函数和其他层由业务代码实现。数据库模块定义并注册 ORM 模型后，再按需生成 Alembic 迁移。
 
-每个参数做什么、默认值、什么时候用：执行 `fastapi-scaffold add --help` 查看，或看生成项目里 `AGENTS.md` 的第 4.0 节。
+完整参数见 `fastapi-scaffold add --help`。常用命令见生成项目的 `AGENTS.md` 第 4.0 节。
 
 ### 删除业务模块：remove
 
@@ -225,8 +225,6 @@ fastapi-scaffold update --to 0.2.0      # 安装指定版本（可降级）
 macOS / Linux 装在 `/usr/local/bin` 时普通用户没有写权限，用 `sudo fastapi-scaffold update`。
 通过 `uv tool install` 安装的用 `uv tool install --force "git+https://github.com/svendou/fastapi-scaffold-cli#subdirectory=cli"` 更新。
 
-详细约定见生成项目里的 `AGENTS.md` 第 4 节。
-
 ### 其他命令
 
 ```bash
@@ -237,13 +235,12 @@ fastapi-scaffold info            # 版本与内置模板位置
 
 ## 3. 让 AI 助手会用它
 
-**不需要单独安装任何东西。** 每个生成的项目根目录都有 `AGENTS.md`，Claude Code、Cursor、Codex、Copilot 等 AI 编码助手进入项目时会自动读取它。
+生成项目的根目录包含 `AGENTS.md`，支持该文件的 AI 编码助手会读取其中的项目规范。
 里面第 4 节写明了命令行工具怎么用：比如你对 AI 说“新增一个订单模块”，它读到这一节后会自己执行
 `fastapi-scaffold add --db orders --label 订单`，再按业务修改字段、补迁移、跑测试，而不是手写十几个文件；
 说“删掉订单模块”时，它会先 `remove orders --dry-run` 给你确认，再执行删除。
 
 AGENTS.md 同时包含项目的架构与开发规范，所以 AI 生成的代码会遵守同一套分层、命名、事务和接口文档约定。
-如果 AI 发现本机没有 `fastapi-scaffold`，AGENTS.md 里也写了安装命令（会先征得你的同意）。
 
 > 创建**新项目**（`new`）发生在项目目录出现之前，此时还没有 AGENTS.md，需要你自己执行第 2 节的命令；
 > 之后的一切（新增模块、改代码、部署）AI 都可以按 AGENTS.md 完成。

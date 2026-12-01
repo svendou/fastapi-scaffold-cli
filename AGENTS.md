@@ -14,13 +14,7 @@
 | FastAPI 官方 SKILL | https://github.com/fastapi/fastapi/blob/master/fastapi/.agents/skills/fastapi/SKILL.md |
 | Python Patterns SKILL | https://github.com/affaan-m/ECC/blob/main/skills/python-patterns/SKILL.md |
 
-新项目自带本次发布下载的 [FastAPI 规范](skills/fastapi.md) 和 [Python Patterns 规范](skills/python-patterns.md)，生成时可离线使用。在项目根目录手动运行以下命令可更新本地副本。
-
-```bash
-fastapi-scaffold skills          # 下载两份上游规范，覆盖 skills/ 下的本地副本
-fastapi-scaffold skills --check  # 仅检查，有更新时退出码为 1
-fastapi-scaffold skills --diff   # 查看差异，有更新时退出码为 1
-```
+生成项目内置 [FastAPI 规范](skills/fastapi.md) 和 [Python Patterns 规范](skills/python-patterns.md)，可离线查阅。
 
 与上游的有意偏离：官方 skill 推荐 SQLModel，本项目使用 **SQLAlchemy 2.0**。原因是大型项目需要 ORM 模型、领域实体、DTO 三者解耦，SQLModel 把它们合成一个类，不利于分层。
 
@@ -122,99 +116,29 @@ RequestContextMiddleware   生成/透传 X-Request-ID，访问日志，未捕获
 
 ---
 
-## 4. 命令行工具 fastapi-scaffold：增删业务模块、创建项目、更新工具
+## 4. 项目与模块操作
 
 > **AI 请读这一节。** 用户说“新增模块 / 资源 / CRUD 接口 / 数据表”时，**用 `fastapi-scaffold add` 生成**，
 > 不要手写它能生成的文件；生成之后再按业务修改。用户要删掉一个用 `add` 加的模块时，**用 `fastapi-scaffold remove`**（见 4.5）。
 >
 > 只输入 `fastapi-scaffold` 会列出全部命令；只输入 `fastapi-scaffold add` 这类命令名、或加 `--help`，会列出它的参数和示例。
 
-### 4.0 命令与参数详解
+### 4.0 常用命令
 
-**通用**
-
-| 写法 | 作用 |
+| 命令 | 用途 |
 |------|------|
-| `fastapi-scaffold` | 不带任何参数：列出全部命令和常用示例 |
-| `fastapi-scaffold <命令> --help`（或 `-h`） | 显示该命令每个参数的说明和示例 |
-| `fastapi-scaffold new` / `add` / `remove` | 这三个命令不带参数时，等同于 `--help` |
-| `fastapi-scaffold -V`（或 `--version`） | 显示版本号 |
+| `fastapi-scaffold new <目录>` | 创建项目（见 4.6） |
+| `fastapi-scaffold add <模块名>` | 创建无数据库模块骨架，例如 `fastapi-scaffold add amazon_threads` |
+| `fastapi-scaffold add --db <模块名>` | 创建数据库模块骨架，例如 `fastapi-scaffold add --db orders` |
+| `fastapi-scaffold remove <模块名> --dry-run` | 预览模块删除（见 4.5） |
 
-**`new <目录>`：创建新项目**（在项目目录之外执行）
+完整参数和示例见 `fastapi-scaffold <命令> --help`。
 
-| 参数 | 作用 | 默认 | 什么时候用 |
-|------|------|------|-----------|
-| `<目录>` | 新项目所在目录，不存在会自动创建；目录名即默认项目名 | 必填 | 每次都要 |
-| `--name 项目名` | 项目名，只能用小写字母、数字、连字符，以字母开头；写进 `pyproject.toml`、compose、镜像名 | 目录名（下划线转为连字符） | 目录名不适合当项目名时，如目录叫 `My_API` |
-| `--title 展示名` | 给人看的名称，写进 `config.toml` 的 `[app] name`（接口文档标题）和 README | 由项目名生成，如 `order-service` → `Order Service` | 想用中文标题时，如 `--title "订单服务"` |
-| `--port 端口` | 服务端口，写进 `config.toml`、Dockerfile、compose | `18089` | 同一台机器跑多个服务、避免端口冲突时 |
-| `--force` | 目标目录不为空时仍然写入（同名文件会被覆盖） | 不覆盖，目录非空直接报错 | **只在用户明确同意覆盖时**使用 |
-| `--no-git` | 不执行 `git init` | 会初始化 git 并暂存全部文件（不提交） | 项目要放进已有仓库的子目录时 |
-| `--no-lock` | 缺少内置锁文件时也不执行 `uv lock` | 有内置锁文件时直接使用，否则尝试 `uv lock` | 使用无锁文件的自定义模板且需要离线生成时 |
+### 4.1 新增业务模块
 
-**`add [--db] <模块名>`：新增业务模块**（在项目根目录执行）
-
-| 参数 | 作用 | 默认 | 什么时候用 |
-|------|------|------|-----------|
-| `<模块名>` | 小写字母、数字和下划线，如 `amazon_trends`、`orders`。用于接口路径和文件名，CRUD 模块也用它作表名 | 必填 | 每次都要 |
-| `--db` | 增加领域实体、ORM 和仓储文件 | 生成无数据库模块骨架 | 业务需要本地数据持久化时 |
-| `--label 中文名` | 模块的中文名称。用在接口文档分组、接口说明（“分页查询我的订单”）、错误提示（“订单不存在”）、字段说明和文件注释里 | 用英文单数名，文案会变成“order不存在” | **建议每次都写** |
-| `--singular 单数` | 单数形式，用于类名（`Order`、`OrderService`）和实体文件名（`order.py`） | 按英文规则从模块名推断：`orders→order`、`categories→category`、`addresses→address` | 推断不出时，无数据库模块沿用模块名，CRUD 模块要求显式指定。推断错误时可覆盖 |
-| `--path 目录` | 项目根目录（包含 `src/` 和 `alembic/` 的目录） | 当前目录 | 不在项目根目录执行时 |
-| `--dry-run` | 只预览：列出将要生成和修改的文件，不写入任何内容 | 直接生成 | 不确定参数是否正确时，**先预览一遍**；输出第一行会写出推断的单数 |
-| `--no-format` | 生成后不调用 ruff 整理 import 顺序和格式 | 会整理（需要先 `uv sync`，没装好时自动跳过并提示） | 一般不用 |
-
-**`remove <模块名>`：删除 `add` 生成的模块**（在项目根目录执行）
-
-| 参数 | 作用 | 默认 | 什么时候用 |
-|------|------|------|-----------|
-| `<模块名>` | 与 `add` 时相同的模块名，如 `orders` | 必填 | 每次都要 |
-| `--singular 单数` | 单数形式 | 从模块代码中自动读取 | 一般不用；代码被大改、读不出来时 |
-| `--path 目录` | 项目根目录 | 当前目录 | 不在项目根目录执行时 |
-| `--dry-run` | 只预览：列出将要删除的文件、撤销的注册、找不到而跳过的部分，不改动任何内容 | 直接执行 | **删除前先预览**，并把结果给用户确认 |
-| `-y` / `--yes` | 不询问直接执行 | 列出改动后要求输入 `y` 确认 | 用户已确认后；**AI 的终端是非交互环境，必须加**，否则直接报错且不删除任何东西 |
-| `--purge-migration` | 连同建表迁移文件一起删除 | 保留建表迁移 | 只在旧版生成的建表迁移从未在任何数据库执行过时；它必须是当前最新迁移，否则拒绝执行 |
-| `--no-format` | 删除后不调用 ruff 整理被修改文件 | 会整理 | 一般不用 |
-
-**`update`：更新 fastapi-scaffold 自身**
-
-| 参数 | 作用 | 默认 | 什么时候用 |
-|------|------|------|-----------|
-| （无参数） | 下载最新版本、校验 SHA-256、试运行通过后替换当前程序 | — | 日常更新 |
-| `--check` | 只检查有没有新版本，不下载 | — | 想先看看版本时 |
-| `--mirror [地址]` | 通过加速源下载；不写地址时用默认加速源 `gh-proxy.com`，失败会自动回退直连 | 直连 GitHub | GitHub 访问慢或连不上时 |
-| `--to 版本` | 安装指定版本，如 `0.2.0`，可以降级 | 最新版 | 新版本有问题需要回退时 |
-| `--force` | 版本相同也重新下载安装 | 版本相同时跳过 | 程序文件损坏时 |
-
-- macOS / Linux 装在 `/usr/local/bin` 时普通用户没有写权限，用 `sudo fastapi-scaffold update`
-- 通过 `uv tool install` 安装的不能自更新，命令会提示改用 `uv tool install --force ...`
-
-**`info`**：显示版本号和内置模板位置，没有参数。
-
-**`agents`**：在项目根目录执行，使用当前 CLI 的内置模板预览 `AGENTS.md` 差异。`--check` 仅检查，有差异时退出码为 1。`--write` 替换整个文件，先预览并确认如何保留项目自定义规则。用 `--path` 指定其他项目目录。
-
-### 4.1 新增业务模块（最常用）
-
-在**项目根目录**执行，AI 按下面的顺序做：
-
-1. **确认工具已安装**：`fastapi-scaffold --version`。没有则按 4.6 安装（先征得用户同意）。
-2. **确定参数**（每个参数的含义见 4.0；用户没说的自己决定，不要反复追问）：
-   - 默认生成无数据库模块骨架。资源需要 ORM、仓储或建表时加 `--db`。
-   - CRUD 模块名建议用复数，`--label` 用用户说的中文名。推断错时通过 `--singular` 指定。
-
-3. **执行**（不确定时先加 `--dry-run` 预览一次）：
-
-   ```bash
-   fastapi-scaffold add amazon_trends --label 亚马逊趋势
-   fastapi-scaffold add --db orders --label 订单
-   fastapi-scaffold add --db line_items --singular line_item
-   fastapi-scaffold add amazon_trends --dry-run
-   ```
-
-   **看输出里的单数名**，不对就用 `--singular` 重来。
-4. **按各文件职责实现业务代码**（见 4.3）。
-5. **验证**：`uv run ruff check . && uv run pytest`，全部通过再交付（测试用临时 SQLite，不需要真实数据库）。
-   数据库模块应先定义并注册 ORM 模型，再按第 9 节生成、检查和应用迁移。
+1. 在项目根目录使用 4.0 中对应的命令。模块名用小写字母、数字和下划线，以字母开头。需要中文标签时加 `--label`。
+2. CLI 会自动推断单数，例如 `orders` → `order`。推断错误时可加 `--singular`，例如 `--singular movie`。推断失败时，无数据库模块沿用模块名，`--db` 需要显式指定。
+3. 需要预览时加 `--dry-run`。生成后按照 4.3 实现业务代码，再运行 `uv run ruff check . && uv run pytest`。
 
 ### 4.2 命令做了什么
 
@@ -262,47 +186,10 @@ AI 按下面的顺序做（删除不可逆，**必须先让用户确认**）：
    - **旧版生成的迁移从未执行过**：加 `--purge-migration` 连建表迁移一起删。只有它是当前 alembic head 时才允许，否则命令拒绝执行
 4. 验证：`uv run ruff check . && uv run pytest`。
 
-| 参数 | 说明 |
-|------|------|
-| `<模块名>` | 与 `add` 时相同，如 `orders` |
-| `--singular` | 单数形式，默认从模块代码中读取，通常不用填 |
-| `--dry-run` | 只列出将要删除和修改的内容，不写文件 |
-| `-y` / `--yes` | 不询问直接执行（非交互环境必须加） |
-| `--purge-migration` | 连同建表迁移一起删除（见上面第 3 步） |
-| `--no-format` | 不调用 ruff 整理格式 |
-
 - 注册内容被手动改过时，`remove` 找不到的部分会列为“将跳过”而不报错；执行后请检查这些文件
 - 只能删除 `add` 生成的模块，`health` 等骨架自带的路由不能用它删除；模块不存在时命令报错且不改动任何文件
 
-### 4.6 安装、更新命令行工具
-
-`fastapi-scaffold --version` 报找不到命令时，**先征得用户同意**（会往系统可执行目录写入文件，macOS / Linux 可能要输入 sudo 密码），再执行一键安装；不要用 `pip install` / `npm install`：
-
-```bash
-# macOS 和 Linux
-curl -LsSf https://raw.githubusercontent.com/svendou/fastapi-scaffold-cli/main/install.sh | sh
-```
-
-```powershell
-# Windows（CMD 和 PowerShell 都可以直接运行）
-powershell -ExecutionPolicy ByPass -c "irm https://raw.githubusercontent.com/svendou/fastapi-scaffold-cli/main/install.ps1 | iex"
-```
-
-GitHub 访问慢或超时（常见于中国大陆网络）时用加速源版本，加速源失败会自动回退直连：
-
-```bash
-curl -LsSf https://gh-proxy.com/https://raw.githubusercontent.com/svendou/fastapi-scaffold-cli/main/install.sh | sh -s -- --mirror
-```
-
-```powershell
-powershell -ExecutionPolicy ByPass -c "[Environment]::SetEnvironmentVariable('FASTAPI_SCAFFOLD_MIRROR','1'); irm https://gh-proxy.com/https://raw.githubusercontent.com/svendou/fastapi-scaffold-cli/main/install.ps1 | iex"
-```
-
-- 需要输入 sudo 密码时 AI 无法代替用户输入，请让用户在**自己的终端**里执行
-- Windows 装完提示找不到命令时，让用户重开一个终端。macOS / Linux 装到 `/usr/local/bin`，Windows 装到 `%LOCALAPPDATA%\Microsoft\WindowsApps`，都已在 PATH 中
-- **更新**：`fastapi-scaffold update`（下载新版本、校验 SHA-256 后替换自身）；GitHub 慢时用 `fastapi-scaffold update --mirror`，只检查不下载用 `--check`。macOS / Linux 装在 `/usr/local/bin` 时需要 `sudo fastapi-scaffold update`。也可以重新执行上面的安装命令
-
-### 4.7 创建新项目（在项目目录之外执行）
+### 4.6 创建新项目（在项目目录之外执行）
 
 ```bash
 fastapi-scaffold new ./order-service --title "订单服务" --port 18090
@@ -320,22 +207,20 @@ fastapi-scaffold new ./order-service --title "订单服务" --port 18090
 会复制模板、替换项目名和端口、生成 `.env`（按需填写密钥，不要打印、不要提交）、复制内置 `uv.lock` 并执行 `git init`。
 然后 `cd` 进去执行 `uv sync`、`uv run python -m src.main` 即可启动。数据库和 Redis 默认不使用，需要时按第 5 节“数据库与 Redis”配置连接地址。
 
-### 4.8 常见报错
+### 4.7 常见报错
 
 | 报错 | 处理 |
 |------|------|
 | 无法推断单数形式 | 加 `--singular xxx` |
 | 不是 fastapi-scaffold 生成的项目 | `cd` 到项目根目录（有 `src/main.py` 和 `alembic/`）再执行 |
-| 找不到注册锚点 | 恢复被删除的 `# [scaffold:xxx]` 注释，或按 4.9 手动注册 |
+| 找不到注册锚点 | 恢复被删除的 `# [scaffold:xxx]` 注释，或按 4.8 手动注册 |
 | 模块已存在，文件冲突 | 换模块名；不要覆盖 |
 | 未能运行 ruff | 先 `uv sync`，再 `uv run ruff check --fix . && uv run ruff format .` |
 | 目录非空（`new`） | 换目录，或经用户同意后加 `--force` |
 | 非交互环境请加 --yes（`remove`） | 先 `--dry-run` 给用户确认，再加 `--yes` |
 | 不是当前 alembic head（`remove --purge-migration`） | 之后有迁移依赖它，去掉 `--purge-migration`，另写删表迁移 |
-| 没有权限写入（`update`） | macOS / Linux 用 `sudo fastapi-scaffold update`；Windows 先关闭其它正在运行的 fastapi-scaffold |
-| 下载失败（`update` / 安装） | GitHub 访问不稳定，加 `--mirror` 或改用加速源安装命令 |
 
-### 4.9 没有命令行工具时手动完成（`orders` 为例，参照 `add` 生成的文件）
+### 4.8 没有命令行工具时手动完成（`orders` 为例，参照 `add` 生成的文件）
 
 | 步骤 | 文件 | 内容 |
 |-----|------|------|
@@ -510,7 +395,6 @@ uv run pre-commit install                # 安装提交钩子
 uv run alembic upgrade head              # 建表（仅启用数据库、且表结构由本项目管理时）
 fastapi-scaffold add amazon_trends              # 新增无数据库模块
 fastapi-scaffold add --db orders --label 订单    # 新增数据库模块骨架
-fastapi-scaffold agents                         # 预览内置 AGENTS.md 更新
 fastapi-scaffold remove orders --dry-run         # 预览删除模块（见 4.5）
 uv run python -m src.main                # 启动（配置见 config.toml [server]）
 uv run fastapi dev                       # 或使用 FastAPI CLI 热重载
