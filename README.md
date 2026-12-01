@@ -245,7 +245,7 @@ AGENTS.md 同时包含项目的架构与开发规范，所以 AI 生成的代码
 | 根目录（除下面几项） | 项目模板本身，可以直接作为项目运行与测试 |
 | `cli/` | 命令行工具源码；构建 wheel / 可执行文件时把模板打进去 |
 | `install.sh` / `install.ps1` | 一行命令安装脚本（Linux·macOS / Windows），下载 Release 里的可执行文件 |
-| `.github/workflows/release-cli.yml` | 多平台测试 + PyInstaller 单文件打包；推送 `cli-v*` 标签时发布 Release |
+| `.github/workflows/release-cli.yml` | 多平台测试与 PyInstaller 打包；发布指向 `main` 历史的 `cli-v*` 标签 |
 | `README.md`、`cli/`、`install.sh`、`install.ps1`、`.github/` | 脚手架自己的文件，**不会**被复制到新项目 |
 
 模板里的项目名占位符是 `fastapi-app` / `FastAPI App`，生成时会被替换成你的项目名；
@@ -259,3 +259,16 @@ uv run --project cli pytest cli/tests            # CLI 测试
 fastapi-scaffold skills --diff                   # 比较上游规范与项目内置副本
 fastapi-scaffold skills                          # 下载并覆盖 skills/ 下的两份文件
 ```
+
+### 发布 CLI
+
+在开发分支完成改动和版本号更新，验证后合入 `main`。切到本地 `main` 并与远端同步，再打标签并推送。将下方的 `X.Y.Z` 换成 `cli/fastapi_scaffold_cli/__init__.py` 中的版本号。
+
+```bash
+git switch main
+git pull --ff-only origin main
+git tag -a cli-vX.Y.Z -m "CLI X.Y.Z" origin/main
+git push origin refs/tags/cli-vX.Y.Z
+```
+
+GitHub Actions 仅在标签对应的提交已合入 `main`、版本号一致且构建和测试通过后发布 Release。

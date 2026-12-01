@@ -1,6 +1,6 @@
 # fastapi-scaffold-cli：多平台测试 + PyInstaller 单文件打包 + 发布到 GitHub Release（不使用 Docker）
 #   - 修改 cli/ 或模板文件的 PR：在各平台跑 CLI 测试并试打包
-#   - 推送 cli-v* 标签（如 cli-v0.2.0）：额外创建 Release，上传各平台“可执行文件本身”与 wheel
+#   - 推送指向 main 历史的 cli-v* 标签（如 cli-v0.2.0）：额外创建 Release 并上传构建产物
 # Release 里的文件名固定为 fastapi-scaffold-cli-<平台>[.exe]，README 的安装命令依赖这个命名。
 # 本文件只属于脚手架仓库，不会被复制到新项目中。
 name: CLI
@@ -144,13 +144,20 @@ jobs:
     permissions:
       contents: write
     steps:
+      - uses: actions/checkout@v4
+        with:
+          path: src
+          fetch-depth: 0
+      - name: 确认标签提交已合入 main
+        run: |
+          if ! git -C src merge-base --is-ancestor HEAD refs/remotes/origin/main; then
+            echo "::error::发布标签必须指向已合入 main 的提交"
+            exit 1
+          fi
       - uses: actions/download-artifact@v4
         with:
           path: out
           merge-multiple: true
-      - uses: actions/checkout@v4
-        with:
-          path: src
       - name: 校验标签与 __version__ 一致
         run: |
           version=$(sed -n 's/^__version__ = "\(.*\)"$/\1/p' src/cli/fastapi_scaffold_cli/__init__.py)
