@@ -5,7 +5,7 @@
 
 ---
 
-## 0. 规范来源与同步
+## 0. 规范来源
 
 第 6、7 节摘编自以下上游 skill，原文以链接为准：
 
@@ -44,7 +44,7 @@
 核心规则：
 
 1. **业务层只认端口**：`application/ports/` 用 Protocol 声明仓储、工作单元、LLM 等能力，`infra` 实现，`api/dependencies.py` 装配。
-2. **ORM 模型不出 infra**：仓储负责 ORM 模型 ↔ 领域实体转换，应用层拿到的永远是 `domain.entities`。
+2. **ORM 模型不出 infra**：仓储将 ORM 查询结果转为领域实体，再交给应用层。DTO 定义接口和用例的数据结构。
 3. **不用全局单例**：所有共享资源在 `api/lifespan.py` 中创建，挂在 `app.state`，经 `XxxDep` 注入。
 4. **每个包的 `__init__.py` 必须用 docstring 写明职责与禁止事项**，新建包时同样要写。
 
@@ -58,18 +58,18 @@ fastapi-app/
 │   ├── main.py                 # create_app() 装配 + main() 按配置启动 uvicorn
 │   ├── healthcheck.py          # 容器健康检查：python -m src.healthcheck [--ready]
 │   ├── config/                 # settings.py（分层配置）· logging.py（loguru + request_id）
-│   ├── domain/entities/        # 领域实体（dataclass），由 add 生成
+│   ├── domain/entities/        # 领域实体（dataclass），add --db 创建骨架
 │   ├── application/
 │   │   ├── errors.py           # AppError 体系（不含 HTTP 状态码）
 │   │   ├── ports/              # repositories.py · services.py（LLM）
-│   │   ├── dto/                # common.py（Page）；业务 DTO 由 add 生成
-│   │   └── use_cases/          # 业务用例（XxxService），由 add 生成
+│   │   ├── dto/                # common.py（Page）；add 创建业务 DTO 文件骨架
+│   │   └── use_cases/          # add 创建业务用例文件骨架
 │   ├── infra/
 │   │   ├── db/                 # base.py · engine.py · unit_of_work.py · models/
-│   │   ├── repositories/       # base.py；各模块仓储由 add 生成
+│   │   ├── repositories/       # base.py；add --db 创建仓储骨架
 │   │   └── adapters/           # llm.py（OpenAI 兼容协议）
 │   └── api/
-│       ├── lifespan.py         # 按 config.toml 开关创建/释放 DB、Redis、HTTP 客户端
+│       ├── lifespan.py         # 管理共享 HTTP 客户端及按配置启用的 DB / Redis
 │       ├── dependencies.py     # 依赖注入组合根：XxxDep / PageParamsDep
 │       ├── middleware.py       # RequestContext（request_id/访问日志/500 兜底）
 │       ├── errors.py           # 异常 → HTTP 状态码 + 统一错误体
@@ -93,7 +93,7 @@ fastapi-app/
 RequestContextMiddleware   生成/透传 X-Request-ID，访问日志，未捕获异常 → 500 统一错误体
   → CORSMiddleware
   → GZipMiddleware
-  → 路由（参数校验）→ XxxService（业务）→ UnitOfWork / 仓储
+  → 路由（参数校验）→ 用例（业务）→ 按需调用仓储或其他端口
   → AppError 由 api/errors.py 映射为 HTTP 状态码
 ```
 
@@ -118,10 +118,9 @@ RequestContextMiddleware   生成/透传 X-Request-ID，访问日志，未捕获
 
 ## 4. 项目与模块操作
 
-> **AI 请读这一节。** 用户说“新增模块 / 资源 / CRUD 接口 / 数据表”时，**用 `fastapi-scaffold add` 生成**，
-> 不要手写它能生成的文件；生成之后再按业务修改。用户要删掉一个用 `add` 加的模块时，**用 `fastapi-scaffold remove`**（见 4.5）。
->
-> 只输入 `fastapi-scaffold` 会列出全部命令；只输入 `fastapi-scaffold add` 这类命令名、或加 `--help`，会列出它的参数和示例。
+本节以 CLI **v0.3.1** 的模块生成行为为准。先用 `fastapi-scaffold --version` 核对版本。v0.2.1–v0.2.9 的 `add` 直接生成数据库 CRUD；v0.3.0 的 `add` 生成可对接上游的查询样板，`add --db` 仍会生成 CRUD 和建表迁移。已有模块以生成时的文件为准。
+
+新增模块先用 4.0 中对应的命令创建骨架，再按业务实现。删除已生成的模块按 4.5 操作。
 
 ### 4.0 常用命令
 
@@ -165,28 +164,21 @@ RequestContextMiddleware   生成/透传 X-Request-ID，访问日志，未捕获
 ### 4.4 约定与限制
 
 - 保留总路由里的 `# [scaffold:routers]` 锚点。`add` 在写文件前会检查它。
-- 旧版本的命令名 `add-module` 已改为 `add`，不再支持旧名
 - 同名模块已存在、当前目录不是脚手架项目、锚点缺失时命令直接失败，**不会覆盖**任何已有文件；遇到时先问用户，不要手动绕过
 - 不要为了“方便”跳过分层：路由里不直接用 Session，业务层不 import infra（见第 1 节）
 
 ### 4.5 删除业务模块：remove
 
-`remove` 支持两种模块，会自动识别并撤销对应注册。保留模块路由中的 `# [scaffold:module:...]` 标记以供识别。迁移相关选项适用于旧版脚手架生成的建表迁移。
+v0.3.1 的骨架在模块路由里带有 `# [scaffold:module:...]` 标记。保留该标记，`remove` 用它识别文件和总路由注册。手动添加的依赖、模型注册和引用由开发者检查和清理。
 
 AI 按下面的顺序做（删除不可逆，**必须先让用户确认**）：
 
 1. 先预览：`fastapi-scaffold remove orders --dry-run`，把输出里“将删除文件 / 将撤销注册 / 没找到”的列表给用户看。
    标着“未提交到 git，删除后无法找回”的文件要特别提醒。
 2. 用户同意后执行：`fastapi-scaffold remove orders --yes`（AI 的终端是非交互环境，不加 `--yes` 会直接报错，不会删除任何东西）。
-3. 删除带旧版脚手架建表迁移的模块时处理迁移（二选一）：
-   - **模块已经部署过 / 迁移已在任何数据库执行过**：不加 `--purge-migration`。建表迁移会保留（历史迁移不能删），
-     然后执行 `uv run alembic revision --autogenerate -m "drop orders"` 生成删表迁移并人工检查（需要连接已升级到最新的数据库）。
-     在此之前 `alembic check` 会提示模型与迁移不一致，这是预期的
-   - **旧版生成的迁移从未执行过**：加 `--purge-migration` 连建表迁移一起删。只有它是当前 alembic head 时才允许，否则命令拒绝执行
-4. 验证：`uv run ruff check . && uv run pytest`。
+3. 按第 9 节处理业务自行添加的迁移，再运行 `uv run ruff check . && uv run pytest`。
 
-- 注册内容被手动改过时，`remove` 找不到的部分会列为“将跳过”而不报错；执行后请检查这些文件
-- 只能删除 `add` 生成的模块，`health` 等骨架自带的路由不能用它删除；模块不存在时命令报错且不改动任何文件
+**旧模块**：v0.3.1 的 `remove` 也会尝试撤销旧 CLI 生成的注册项，以预览为准。`--purge-migration` 仅用于旧版 CLI 自动生成、仍是当前 Alembic head、且确认从未执行的建表迁移。已执行的迁移保留，删表时另建迁移。
 
 ### 4.6 常见报错
 
@@ -213,7 +205,7 @@ AI 按下面的顺序做（删除不可逆，**必须先让用户确认**）：
 - 迁移：部署时只有 `database.migrate_on_deploy = true` 才自动执行（默认 `false`，连接已有的线上库时不会改动表结构）；需要时手动执行，见第 9 节
 - AI 不要替用户启动、创建或部署数据库 / Redis，也不要往 compose 里加数据库服务；只修改连接配置
 
-**事务**：一次请求一个 `UnitOfWork`。仓储只 `flush` 不提交；用例显式 `await uow.commit()`；未提交的修改在请求结束时自动回滚。唯一约束冲突在 commit 时转为 `ConflictError`。
+**事务**：使用数据库的请求按需注入 `UnitOfWork`。仓储可 `flush`，由用例显式 `await uow.commit()`；未提交的修改随会话关闭回滚。`commit()` 会将捕获的完整性约束错误转换为 `ConflictError`，提前 `flush` 时出现的约束错误由仓储按业务处理。
 
 **不内置的能力**：登录鉴权、缓存、限流、后台任务队列都不在骨架里，需要时按业务自行实现。轻量的后台任务优先用 FastAPI 自带的 `BackgroundTasks`（随 API 进程执行，进程退出即丢失）；要用 Redis 时注入 `RedisDep`。
 
@@ -257,7 +249,7 @@ reply = await llm.chat(messages, model_name="gpt")
 - 错误：开启时至少要配置一个模型，否则启动校验失败。名称不存在 → `InvalidInputError`（提示里列出已配置的模型）；调用时缺少密钥 → `FeatureDisabledError`（提示要设置的变量名）；
   调用失败 → `IntegrationError`
 
-**配置**：优先级 `环境变量 > .env > config.toml > 代码默认值`；嵌套用双下划线（`SERVER__PORT`）。密钥只放 `.env`，类型用 `SecretStr`。`APP__ENV=prod` 时启动校验密钥强度、禁止 CORS `*`、关闭 `/docs`。
+**配置**：优先级 `环境变量 > .env > config.toml > 代码默认值`；嵌套用双下划线（`SERVER__PORT`）。密钥只放 `.env`，类型用 `SecretStr`。`APP__ENV=prod` 时禁止 CORS `*`，关闭 `/docs` 和 `/openapi.json`。
 
 **日志**：只用 `from loguru import logger`，参数用 `{}` 占位而非 f-string；request_id 自动附加；禁止打印密钥、令牌、密码。
 
@@ -337,7 +329,7 @@ reply = await llm.chat(messages, model_name="gpt")
 服务器（Linux + Docker Compose v2）。**只部署应用本身**，数据库 / Redis 由你自行提供：在 `config.toml` 中开启，在 `.env` 中配置地址；它们在宿主机上时，容器内地址写 `host.docker.internal`。
 
 ```bash
-./deploy.sh deploy             # 构建 → 迁移（仅 migrate_on_deploy=true 时）→ 切换 → 健康检查，失败自动回滚
+./deploy.sh deploy             # 构建 → 按配置迁移 → 切换 → 检查
 ./deploy.sh deploy --no-cache  # 拉取最新基础镜像全量构建
 ./deploy.sh rollback           # 回滚到上一个版本（镜像标签 :previous）
 ./deploy.sh migrate           # 手动执行迁移（启用了数据库时）
@@ -345,7 +337,8 @@ reply = await llm.chat(messages, model_name="gpt")
 ```
 
 - 镜像两阶段构建：`astral/uv` 安装依赖 → `python:3.11-slim-trixie` 运行，非 root、只读根文件系统
-- uvicorn 参数（workers、`limit_max_requests` 回收内存、优雅关闭等）全部来自 `settings.server`，本地 `python -m src.main` 与容器完全一致
+- Compose 切换失败时，脚本有上一版镜像才尝试回滚。切换后的 `/health/ready` 检查失败会记录警告。
+- 本地与容器共用 `python -m src.main` 启动入口。Compose 可通过环境变量覆盖配置，例如 `SERVER__WORKERS`。
 - 防内存膨胀：`limit_max_requests` 定期重启 worker、`MALLOC_ARENA_MAX=2`、compose `mem_limit`
 - 服务端口默认 `18089`
 
