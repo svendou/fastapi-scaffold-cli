@@ -53,7 +53,7 @@ WORKDIR /app
 COPY --from=builder /opt/venv /opt/venv
 COPY --chown=app:app config.toml alembic.ini ./
 COPY --chown=app:app alembic ./alembic
-COPY --chown=app:app src ./src
+COPY --chown=app:app app ./app
 
 USER app
 EXPOSE 18089
@@ -61,8 +61,8 @@ STOPSIGNAL SIGTERM
 
 # 端口从配置读取，修改 SERVER__PORT 无需改这里
 HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 \
-    CMD ["python", "-m", "src.healthcheck"]
+    CMD ["python", "-m", "app.healthcheck"]
 
 # 所有 uvicorn 参数（workers、limit_max_requests、优雅关闭等）统一来自 settings.server，
 # 通过 config.toml 或 SERVER__XXX 环境变量调整，不在这里硬编码
-CMD ["python", "-m", "src.main"]
+CMD ["python", "-m", "app.main"]

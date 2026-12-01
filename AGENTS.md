@@ -60,9 +60,9 @@ python scripts/check_skills.py --update  # 同步本文件后刷新哈希与快�
 
 ```
 fastapi-app/
-├── src/
+├── app/
 │   ├── main.py                 # create_app() 装配 + main() 按配置启动 uvicorn
-│   ├── healthcheck.py          # 容器健康检查：python -m src.healthcheck [--ready]
+│   ├── healthcheck.py          # 容器健康检查：python -m app.healthcheck [--ready]
 │   ├── config/                 # settings.py（分层配置）· logging.py（loguru + request_id）
 │   ├── domain/entities/        # user.py · item.py（dataclass 实体）
 │   ├── application/
@@ -168,17 +168,17 @@ RequestContextMiddleware   生成/透传 X-Request-ID，访问日志，未捕获
 
 | 文件 | 内容 |
 |------|------|
-| `src/domain/entities/order.py` | 领域实体 |
-| `src/application/dto/orders.py` | `OrderCreate` / `OrderUpdate` / `OrderOut` |
-| `src/application/use_cases/orders.py` | `OrderService`：CRUD、读缓存、归属校验 |
-| `src/infra/db/models/order.py` | ORM 模型 `OrderModel` |
-| `src/infra/repositories/orders.py` | `SqlOrderRepository`（ORM 与实体互转） |
-| `src/api/routers/orders.py` | 路由 `/api/v1/orders`（需登录，带 `summary` + `description`） |
+| `app/domain/entities/order.py` | 领域实体 |
+| `app/application/dto/orders.py` | `OrderCreate` / `OrderUpdate` / `OrderOut` |
+| `app/application/use_cases/orders.py` | `OrderService`：CRUD、读缓存、归属校验 |
+| `app/infra/db/models/order.py` | ORM 模型 `OrderModel` |
+| `app/infra/repositories/orders.py` | `SqlOrderRepository`（ORM 与实体互转） |
+| `app/api/routers/orders.py` | 路由 `/api/v1/orders`（需登录，带 `summary` + `description`） |
 | `alembic/versions/日期_修订号_add_orders.py` | 建表迁移，接在当前 alembic head 之后 |
 | `tests/test_orders.py` | 样板测试（正常流程、未登录、越权、分页） |
 
-并自动注册到 5 个已有文件：`src/api/router.py`（include 路由）、`src/application/ports/repositories.py`（仓储协议 + UnitOfWork 属性）、
-`src/infra/db/unit_of_work.py`、`src/api/dependencies.py`（`OrderServiceDep`）、`src/infra/db/models/__init__.py`。
+并自动注册到 5 个已有文件：`app/api/router.py`（include 路由）、`app/application/ports/repositories.py`（仓储协议 + UnitOfWork 属性）、
+`app/infra/db/unit_of_work.py`、`app/api/dependencies.py`（`OrderServiceDep`）、`app/infra/db/models/__init__.py`。
 这些文件由模板里的 `items` 样板渲染而来。
 
 ### 4.3 生成之后必须做（AI 的工作）
@@ -268,14 +268,14 @@ fastapi-scaffold new ./order-service --title "订单服务" --port 18090
 | `--no-git` / `--no-lock` | 不初始化 git / 不执行 `uv lock` | |
 
 会复制模板、替换项目名和端口、生成带**随机密钥**的 `.env`（不要打印、不要提交）、执行 `uv lock`、`git init`。
-然后 `cd` 进去执行 `uv sync`、`uv run python -m src.main` 即可启动。数据库和 Redis 默认不使用，需要时按第 5 节“数据库与 Redis”配置连接地址。
+然后 `cd` 进去执行 `uv sync`、`uv run python -m app.main` 即可启动。数据库和 Redis 默认不使用，需要时按第 5 节“数据库与 Redis”配置连接地址。
 
 ### 4.8 常见报错
 
 | 报错 | 处理 |
 |------|------|
 | 无法推断单数形式 | 加 `--singular xxx` |
-| 不是 fastapi-scaffold 生成的项目 | `cd` 到项目根目录（有 `src/main.py` 和 `alembic/`）再执行 |
+| 不是 fastapi-scaffold 生成的项目 | `cd` 到项目根目录（有 `app/main.py` 和 `alembic/`）再执行 |
 | 找不到注册锚点 | 恢复被删除的 `# [scaffold:xxx]` 注释，或按 4.9 手动注册 |
 | 模块已存在，文件冲突 | 换模块名；不要覆盖 |
 | 未能运行 ruff | 先 `uv sync`，再 `uv run ruff check --fix . && uv run ruff format .` |
@@ -289,15 +289,15 @@ fastapi-scaffold new ./order-service --title "订单服务" --port 18090
 
 | 步骤 | 文件 | 内容 |
 |-----|------|------|
-| 1 | `src/domain/entities/order.py` | `@dataclass(slots=True, kw_only=True) class Order` |
-| 2 | `src/application/ports/repositories.py` | 新增 `OrderRepository` 协议，并在 `UnitOfWork` 协议加 `orders` |
-| 3 | `src/application/dto/orders.py` | `OrderCreate` / `OrderUpdate` / `OrderOut(from_attributes=True)` |
-| 4 | `src/application/use_cases/orders.py` | `OrderService(uow, ...)`，写操作后 `await uow.commit()` |
-| 5 | `src/infra/db/models/order.py` + `models/__init__.py` | `OrderModel(TimestampMixin, Base)` 并在注册表导入 |
-| 6 | `src/infra/repositories/orders.py` | `SqlOrderRepository(SqlRepository)` + `_to_entity()` |
-| 7 | `src/infra/db/unit_of_work.py` | `self.orders = SqlOrderRepository(session)` |
-| 8 | `src/api/dependencies.py` | `get_order_service` + `OrderServiceDep` |
-| 9 | `src/api/routers/orders.py` + `src/api/router.py` | 路由并 include；每个接口写 `summary` + `description`（第 6 节第 13 条） |
+| 1 | `app/domain/entities/order.py` | `@dataclass(slots=True, kw_only=True) class Order` |
+| 2 | `app/application/ports/repositories.py` | 新增 `OrderRepository` 协议，并在 `UnitOfWork` 协议加 `orders` |
+| 3 | `app/application/dto/orders.py` | `OrderCreate` / `OrderUpdate` / `OrderOut(from_attributes=True)` |
+| 4 | `app/application/use_cases/orders.py` | `OrderService(uow, ...)`，写操作后 `await uow.commit()` |
+| 5 | `app/infra/db/models/order.py` + `models/__init__.py` | `OrderModel(TimestampMixin, Base)` 并在注册表导入 |
+| 6 | `app/infra/repositories/orders.py` | `SqlOrderRepository(SqlRepository)` + `_to_entity()` |
+| 7 | `app/infra/db/unit_of_work.py` | `self.orders = SqlOrderRepository(session)` |
+| 8 | `app/api/dependencies.py` | `get_order_service` + `OrderServiceDep` |
+| 9 | `app/api/routers/orders.py` + `app/api/router.py` | 路由并 include；每个接口写 `summary` + `description`（第 6 节第 13 条） |
 | 10 | 迁移 | `uv run alembic revision --autogenerate -m "add orders"`，**人工检查**后 `upgrade head` |
 | 11 | `tests/test_orders.py` | 至少覆盖：正常流程、未登录 401、越权访问 404、参数校验 422 |
 
@@ -414,7 +414,7 @@ fastapi-scaffold new ./order-service --title "订单服务" --port 18090
 ```
 
 - 镜像两阶段构建：`astral/uv` 安装依赖 → `python:3.11-slim-trixie` 运行，非 root、只读根文件系统
-- uvicorn 参数（workers、`limit_max_requests` 回收内存、优雅关闭等）全部来自 `settings.server`，本地 `python -m src.main` 与容器完全一致
+- uvicorn 参数（workers、`limit_max_requests` 回收内存、优雅关闭等）全部来自 `settings.server`，本地 `python -m app.main` 与容器完全一致
 - 防内存膨胀：`limit_max_requests` 定期重启 worker、`MALLOC_ARENA_MAX=2`、compose `mem_limit`
 - 后台任务 `worker` 容器默认不部署；开启 Redis 后在 `.env` 设置 `COMPOSE_PROFILES=worker`，`deploy.sh` 会一并部署
 - 服务端口默认 `18089`
@@ -429,8 +429,8 @@ uv run pre-commit install                # 安装提交钩子
 uv run alembic upgrade head              # 建表（仅启用数据库、且表结构由本项目管理时）
 fastapi-scaffold add orders --label 订单          # 新增业务模块（见第 4 节）
 fastapi-scaffold remove orders --dry-run         # 预览删除模块（见 4.5）
-uv run python -m src.main                # 启动（配置见 config.toml [server]）
+uv run python -m app.main                # 启动（配置见 config.toml [server]）
 uv run fastapi dev                       # 或使用 FastAPI CLI 热重载
-uv run arq src.infra.tasks.worker.WorkerSettings   # 本地启动任务 worker（需要先开启 Redis）
+uv run arq app.infra.tasks.worker.WorkerSettings   # 本地启动任务 worker（需要先开启 Redis）
 uv run ruff check . && uv run ruff format --check . && uv run pytest   # 提交前检查
 ```

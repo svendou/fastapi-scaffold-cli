@@ -4,15 +4,15 @@ import pytest
 from httpx import ASGITransport, AsyncClient
 from pydantic import SecretStr, ValidationError
 
-from src.config.settings import (
+from app.config.settings import (
     AppSettings,
     AuthSettings,
     RateLimitRule,
     RateLimitSettings,
     Settings,
 )
-from src.infra.db.base import Base
-from src.main import create_app
+from app.infra.db.base import Base
+from app.main import create_app
 
 
 @pytest.fixture(autouse=True)

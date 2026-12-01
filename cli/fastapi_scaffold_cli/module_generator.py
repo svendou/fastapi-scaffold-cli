@@ -29,27 +29,67 @@ ANCHOR_REPOSITORIES = "[scaffold:repositories]"
 ANCHOR_SERVICES = "[scaffold:service-dependencies]"
 ANCHOR_ROUTERS = "[scaffold:routers]"
 
-# 样板文件 → 新模块文件（{s} 单数，{p} 复数）
+# 内置模板的顶层包名。0.2.3 及更早版本生成的项目用的是 src，add / remove 两种都支持
+TEMPLATE_PACKAGE = "app"
+SUPPORTED_PACKAGES = ("app", "src")
+
+# 样板文件（模板内路径）→ 新模块文件（{pkg} 项目包名，{s} 单数，{p} 复数）
 _SAMPLES = (
-    ("src/domain/entities/item.py", "src/domain/entities/{s}.py"),
-    ("src/application/dto/items.py", "src/application/dto/{p}.py"),
-    ("src/application/use_cases/items.py", "src/application/use_cases/{p}.py"),
-    ("src/infra/db/models/item.py", "src/infra/db/models/{s}.py"),
-    ("src/infra/repositories/items.py", "src/infra/repositories/{p}.py"),
-    ("src/api/routers/items.py", "src/api/routers/{p}.py"),
+    ("app/domain/entities/item.py", "{pkg}/domain/entities/{s}.py"),
+    ("app/application/dto/items.py", "{pkg}/application/dto/{p}.py"),
+    ("app/application/use_cases/items.py", "{pkg}/application/use_cases/{p}.py"),
+    ("app/infra/db/models/item.py", "{pkg}/infra/db/models/{s}.py"),
+    ("app/infra/repositories/items.py", "{pkg}/infra/repositories/{p}.py"),
+    ("app/api/routers/items.py", "{pkg}/api/routers/{p}.py"),
     ("tests/test_items.py", "tests/test_{p}.py"),
 )
 _REQUIRED_PROJECT_FILES = (
-    "src/main.py",
-    "src/api/router.py",
-    "src/api/dependencies.py",
-    "src/application/ports/repositories.py",
-    "src/infra/db/unit_of_work.py",
-    "src/infra/db/models/__init__.py",
+    "{pkg}/main.py",
+    "{pkg}/api/router.py",
+    "{pkg}/api/dependencies.py",
+    "{pkg}/application/ports/repositories.py",
+    "{pkg}/infra/db/unit_of_work.py",
+    "{pkg}/infra/db/models/__init__.py",
 )
 _SAMPLE_PROTOCOL = re.compile(r"class ItemRepository\(Protocol\):\n.*?(?=\n\n\n)", re.S)
 _TOKEN = re.compile(r"items|Items|item|Item")
 _LABEL_PLACEHOLDER = "#LABEL#"
+
+
+def detect_package(project: Path) -> str:
+    """识别项目的顶层包名：app（当前模板）或 src（0.2.3 及更早版本生成的项目）。"""
+    for package in SUPPORTED_PACKAGES:
+        if (project / package / "main.py").is_file() and (
+            project / package / "api" / "router.py"
+        ).is_file():
+            return package
+    raise GenerateError(
+        f"{project} 不是 fastapi-scaffold 生成的项目（找不到 app/main.py），请在项目根目录执行"
+    )
+
+
+def check_project(project: Path) -> str:
+    """校验项目结构完整，返回包名。"""
+    package = detect_package(project)
+    required = [p.format(pkg=package) for p in _REQUIRED_PROJECT_FILES]
+    missing = [p for p in required if not (project / p).is_file()]
+    if missing or not (project / "alembic" / "versions").is_dir():
+        raise GenerateError(
+            f"{project} 不是 fastapi-scaffold 生成的项目（缺少 {(missing or ['alembic/versions'])[0]}）"
+        )
+    return package
+
+
+def retarget_imports(text: str, package: str) -> str:
+    """把样板里的 `app.` 导入改成项目实际的包名（旧项目为 src）。"""
+    if package == TEMPLATE_PACKAGE:
+        return text
+    return re.sub(
+        rf"^(\s*)(from|import) {TEMPLATE_PACKAGE}\.",
+        rf"\1\2 {package}.",
+        text,
+        flags=re.M,
+    )
 
 
 # ------------------------------------------------------------------ 命名 ---
@@ -200,7 +240,7 @@ def _scan_imports(lines: list[str]) -> list[_Import]:
 
 
 def insert_import(text: str, statement: str) -> str:
-    """按模块名字母序把 `from src.x import Y` 插入第一方 import 区；已存在则原样返回。"""
+    """按模块名字母序把 `from app.x import Y` 插入同一顶层包的 import 区；已存在则原样返回。"""
     if statement in text:
         return text
     match = _FROM_RE.match(statement)
@@ -210,7 +250,8 @@ def insert_import(text: str, statement: str) -> str:
 
     lines = text.split("\n")
     imports = _scan_imports(lines)
-    first_party = [i for i in imports if i.is_from and i.module.startswith("src.")]
+    top = module.split(".")[0]
+    first_party = [i for i in imports if i.is_from and i.module.split(".")[0] == top]
     if first_party:
         for existing in first_party:
             if existing.module.lower() > module:
@@ -400,12 +441,8 @@ def _format_files(project: Path, files: list[str]) -> bool:
 def add_module(
     project: Path, names: ModuleNames, *, dry_run: bool = False, fmt: bool = True
 ) -> ModuleResult:
-    missing = [p for p in _REQUIRED_PROJECT_FILES if not (project / p).is_file()]
+    pkg = check_project(project)
     versions_dir = project / "alembic" / "versions"
-    if missing or not versions_dir.is_dir():
-        raise GenerateError(
-            f"{project} 不是 fastapi-scaffold 生成的项目（缺少 {(missing or ['alembic/versions'])[0]}）"
-        )
 
     template = find_template_dir()
     p, s, pascal = names.plural, names.singular, names.pascal
@@ -418,8 +455,8 @@ def add_module(
             raise GenerateError(
                 f"内置模板缺少样板文件 {sample_rel}，请升级 fastapi-scaffold"
             )
-        created[target_pattern.format(s=s, p=p)] = render_sample(
-            sample.read_text(encoding="utf-8"), names
+        created[target_pattern.format(pkg=pkg, s=s, p=p)] = retarget_imports(
+            render_sample(sample.read_text(encoding="utf-8"), names), pkg
         )
 
     # 2) 迁移文件
@@ -434,9 +471,9 @@ def add_module(
         raise GenerateError(f"模块 {p} 已存在，文件冲突：{', '.join(conflicts)}")
 
     # 3) 修改已有文件：仓储协议、UoW、依赖、路由、模型注册表
-    sample_repo = (template / "src/application/ports/repositories.py").read_text(
-        encoding="utf-8"
-    )
+    sample_repo = (
+        template / f"{TEMPLATE_PACKAGE}/application/ports/repositories.py"
+    ).read_text(encoding="utf-8")
     protocol_match = _SAMPLE_PROTOCOL.search(sample_repo)
     if protocol_match is None:
         raise GenerateError(
@@ -447,20 +484,21 @@ def add_module(
     edits: dict[str, _TextFile] = {
         rel: _read(project / rel)
         for rel in (
-            "src/application/ports/repositories.py",
-            "src/infra/db/unit_of_work.py",
-            "src/api/dependencies.py",
-            "src/api/router.py",
-            "src/infra/db/models/__init__.py",
+            f"{pkg}/application/ports/repositories.py",
+            f"{pkg}/infra/db/unit_of_work.py",
+            f"{pkg}/api/dependencies.py",
+            f"{pkg}/api/router.py",
+            f"{pkg}/infra/db/models/__init__.py",
         )
     }
 
     def edit(rel: str, transform) -> None:
         edits[rel].text = transform(edits[rel].text)
 
-    rel = "src/application/ports/repositories.py"
+    rel = f"{pkg}/application/ports/repositories.py"
     edit(
-        rel, lambda t: insert_import(t, f"from src.domain.entities.{s} import {pascal}")
+        rel,
+        lambda t: insert_import(t, f"from {pkg}.domain.entities.{s} import {pascal}"),
     )
     edit(
         rel,
@@ -475,11 +513,11 @@ def add_module(
         ),
     )
 
-    rel = "src/infra/db/unit_of_work.py"
+    rel = f"{pkg}/infra/db/unit_of_work.py"
     edit(
         rel,
         lambda t: insert_import(
-            t, f"from src.infra.repositories.{p} import Sql{pascal}Repository"
+            t, f"from {pkg}.infra.repositories.{p} import Sql{pascal}Repository"
         ),
     )
     edit(
@@ -492,7 +530,7 @@ def add_module(
         ),
     )
 
-    rel = "src/api/dependencies.py"
+    rel = f"{pkg}/api/dependencies.py"
     service_lines = [
         f"async def get_{s}_service(",
         "    uow: UoWDep, cache: CacheDep, settings: SettingsDep",
@@ -508,13 +546,13 @@ def add_module(
     edit(
         rel,
         lambda t: insert_import(
-            t, f"from src.application.use_cases.{p} import {pascal}Service"
+            t, f"from {pkg}.application.use_cases.{p} import {pascal}Service"
         ),
     )
     edit(rel, lambda t: insert_before_anchor(t, ANCHOR_SERVICES, service_lines, rel))
 
-    rel = "src/api/router.py"
-    edit(rel, lambda t: add_name_to_import(t, "src.api.routers", p))
+    rel = f"{pkg}/api/router.py"
+    edit(rel, lambda t: add_name_to_import(t, f"{pkg}.api.routers", p))
     edit(
         rel,
         lambda t: insert_before_anchor(
@@ -522,11 +560,11 @@ def add_module(
         ),
     )
 
-    rel = "src/infra/db/models/__init__.py"
+    rel = f"{pkg}/infra/db/models/__init__.py"
     edit(
         rel,
         lambda t: insert_import(
-            t, f"from src.infra.db.models.{s} import {pascal}Model  # noqa: F401"
+            t, f"from {pkg}.infra.db.models.{s} import {pascal}Model  # noqa: F401"
         ),
     )
 

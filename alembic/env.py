@@ -7,10 +7,10 @@ from sqlalchemy import pool
 from sqlalchemy.engine import Connection
 from sqlalchemy.ext.asyncio import create_async_engine
 
-import src.infra.db.models  # noqa: F401 - 导入即注册全部模型到 Base.metadata
+import app.infra.db.models  # noqa: F401 - 导入即注册全部模型到 Base.metadata
 from alembic import context
-from src.config.settings import get_settings
-from src.infra.db.base import Base
+from app.config.settings import get_settings
+from app.infra.db.base import Base
 
 config = context.config
 if config.config_file_name is not None:

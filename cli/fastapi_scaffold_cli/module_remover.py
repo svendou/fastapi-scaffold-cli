@@ -17,7 +17,6 @@ from pathlib import Path
 
 from fastapi_scaffold_cli.generator import GenerateError
 from fastapi_scaffold_cli.module_generator import (
-    _REQUIRED_PROJECT_FILES,
     _SAMPLES,
     ModuleNames,
     _format_files,
@@ -26,10 +25,12 @@ from fastapi_scaffold_cli.module_generator import (
     _TextFile,
     _write,
     build_names,
+    check_project,
+    detect_package,
     find_alembic_head,
 )
 
-_ENTITY_IMPORT = re.compile(r"^from src\.domain\.entities\.(\w+) import \w+", re.M)
+_ENTITY_IMPORT = re.compile(r"^from \w+\.domain\.entities\.(\w+) import \w+", re.M)
 
 
 # ------------------------------------------------------------- 文本编辑 ---
@@ -127,7 +128,7 @@ def remove_function_and_alias(
 
 def detect_singular(project: Path, plural: str) -> str | None:
     """从模块仓储文件的 import 中读出实体名（单数），避免英文规则推断出错。"""
-    repo = project / "src" / "infra" / "repositories" / f"{plural}.py"
+    repo = project / detect_package(project) / "infra" / "repositories" / f"{plural}.py"
     if not repo.is_file():
         return None
     match = _ENTITY_IMPORT.search(repo.read_text(encoding="utf-8"))
@@ -184,82 +185,78 @@ def plan_removal(
     singular: str | None = None,
     purge_migration: bool = False,
 ) -> RemovalPlan:
-    missing = [p for p in _REQUIRED_PROJECT_FILES if not (project / p).is_file()]
+    pkg = check_project(project)
     versions_dir = project / "alembic" / "versions"
-    if missing or not versions_dir.is_dir():
-        raise GenerateError(
-            f"{project} 不是 fastapi-scaffold 生成的项目（缺少 {(missing or ['alembic/versions'])[0]}）"
-        )
     names = build_names(plural, singular or detect_singular(project, plural), None)
     p, s, pascal = names.plural, names.singular, names.pascal
     plan = RemovalPlan(project=project, names=names)
 
     # 1) 模块文件
     for _, pattern in _SAMPLES:
-        rel = pattern.format(s=s, p=p)
+        rel = pattern.format(pkg=pkg, s=s, p=p)
         if (project / rel).is_file():
             plan.delete.append(rel)
 
     # 2) 撤销注册：每一项都与 add 插入的内容一一对应
     steps = [
         (
-            "src/application/ports/repositories.py",
+            f"{pkg}/application/ports/repositories.py",
             f"import {pascal}",
-            lambda t: remove_import_name(t, f"src.domain.entities.{s}", pascal),
+            lambda t: remove_import_name(t, f"{pkg}.domain.entities.{s}", pascal),
         ),
         (
-            "src/application/ports/repositories.py",
+            f"{pkg}/application/ports/repositories.py",
             f"class {pascal}Repository",
             lambda t: remove_class_block(t, f"class {pascal}Repository(Protocol):"),
         ),
         (
-            "src/application/ports/repositories.py",
+            f"{pkg}/application/ports/repositories.py",
             f"UnitOfWork.{p}",
             lambda t: remove_line(t, f"    {p}: {pascal}Repository"),
         ),
         (
-            "src/infra/db/unit_of_work.py",
+            f"{pkg}/infra/db/unit_of_work.py",
             f"import Sql{pascal}Repository",
             lambda t: remove_import_name(
-                t, f"src.infra.repositories.{p}", f"Sql{pascal}Repository"
+                t, f"{pkg}.infra.repositories.{p}", f"Sql{pascal}Repository"
             ),
         ),
         (
-            "src/infra/db/unit_of_work.py",
+            f"{pkg}/infra/db/unit_of_work.py",
             f"self.{p}",
             lambda t: remove_line(
                 t, f"        self.{p} = Sql{pascal}Repository(session)"
             ),
         ),
         (
-            "src/api/dependencies.py",
+            f"{pkg}/api/dependencies.py",
             f"import {pascal}Service",
             lambda t: remove_import_name(
-                t, f"src.application.use_cases.{p}", f"{pascal}Service"
+                t, f"{pkg}.application.use_cases.{p}", f"{pascal}Service"
             ),
         ),
         (
-            "src/api/dependencies.py",
+            f"{pkg}/api/dependencies.py",
             f"get_{s}_service / {pascal}ServiceDep",
             lambda t: remove_function_and_alias(
                 t, f"async def get_{s}_service(", f"{pascal}ServiceDep ="
             ),
         ),
         (
-            "src/api/router.py",
+            f"{pkg}/api/router.py",
             f"import {p}",
-            lambda t: remove_import_name(t, "src.api.routers", p),
+            lambda t: remove_import_name(t, f"{pkg}.api.routers", p),
         ),
         (
-            "src/api/router.py",
+            f"{pkg}/api/router.py",
             f"include_router({p}.router)",
             lambda t: remove_line(t, f"api_router.include_router({p}.router)"),
         ),
         (
-            "src/infra/db/models/__init__.py",
+            f"{pkg}/infra/db/models/__init__.py",
             f"import {pascal}Model",
             lambda t: remove_import_name(
-                t, f"src.infra.db.models.{s}", f"{pascal}Model"
+                t, f"{pkg}.infra.db.models.{s}", f"{pascal}Model"
             ),
         ),
     ]

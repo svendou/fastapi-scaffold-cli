@@ -7,7 +7,7 @@ from fastapi import FastAPI
 from httpx import ASGITransport, AsyncClient
 from pydantic import SecretStr
 
-from src.config.settings import (
+from app.config.settings import (
     AppSettings,
     AuthSettings,
     DatabaseSettings,
@@ -16,8 +16,8 @@ from src.config.settings import (
     RedisSettings,
     Settings,
 )
-from src.infra.db.base import Base
-from src.main import create_app
+from app.infra.db.base import Base
+from app.main import create_app
 
 PASSWORD = "Passw0rd!123"
 

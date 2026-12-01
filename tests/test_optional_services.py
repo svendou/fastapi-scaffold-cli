@@ -4,7 +4,7 @@ import pytest
 from httpx import ASGITransport, AsyncClient
 from pydantic import SecretStr, ValidationError
 
-from src.config.settings import (
+from app.config.settings import (
     AppSettings,
     AuthSettings,
     DatabaseSettings,
@@ -12,7 +12,7 @@ from src.config.settings import (
     RedisSettings,
     Settings,
 )
-from src.main import create_app
+from app.main import create_app
 
 
 def test_database_and_redis_are_off_by_default() -> None:
@@ -87,7 +87,7 @@ async def test_app_runs_without_database() -> None:
 
 def test_migrate_entrypoint_skips_unless_allowed(monkeypatch, capsys) -> None:
     """部署时默认不迁移：连接已有线上库时不改动表结构。"""
-    import src.migrate as migrate
+    import app.migrate as migrate
 
     calls: list[str] = []
     monkeypatch.setattr(migrate.command, "upgrade", lambda cfg, rev: calls.append(rev))

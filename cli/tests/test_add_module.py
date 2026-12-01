@@ -76,12 +76,12 @@ def test_add_module_creates_and_registers(project: Path) -> None:
 
     assert result.created == sorted(
         [
-            "src/domain/entities/order.py",
-            "src/application/dto/orders.py",
-            "src/application/use_cases/orders.py",
-            "src/infra/db/models/order.py",
-            "src/infra/repositories/orders.py",
-            "src/api/routers/orders.py",
+            "app/domain/entities/order.py",
+            "app/application/dto/orders.py",
+            "app/application/use_cases/orders.py",
+            "app/infra/db/models/order.py",
+            "app/infra/repositories/orders.py",
+            "app/api/routers/orders.py",
             "tests/test_orders.py",
             next(c for c in result.created if c.endswith("_add_orders.py")),
         ]
@@ -95,14 +95,14 @@ def test_add_module_creates_and_registers(project: Path) -> None:
         assert "物品" not in content
         assert "Item" not in content.replace("LineItem", "")
 
-    assert '__tablename__ = "orders"' in _text(project, "src/infra/db/models/order.py")
-    assert "订单" in _text(project, "src/api/routers/orders.py")
+    assert '__tablename__ = "orders"' in _text(project, "app/infra/db/models/order.py")
+    assert "订单" in _text(project, "app/api/routers/orders.py")
 
     # 通用分页字段 items 不能被当成业务名替换
-    assert "items=[OrderOut" in _text(project, "src/application/use_cases/orders.py")
+    assert "items=[OrderOut" in _text(project, "app/application/use_cases/orders.py")
     assert 'data["items"]' in _text(project, "tests/test_orders.py")
 
-    ports = _text(project, "src/application/ports/repositories.py")
+    ports = _text(project, "app/application/ports/repositories.py")
     assert "class OrderRepository(Protocol):" in ports
     assert "    orders: OrderRepository" in ports
     assert (
@@ -112,20 +112,20 @@ def test_add_module_creates_and_registers(project: Path) -> None:
     )
 
     assert "self.orders = SqlOrderRepository(session)" in _text(
-        project, "src/infra/db/unit_of_work.py"
+        project, "app/infra/db/unit_of_work.py"
     )
-    deps = _text(project, "src/api/dependencies.py")
+    deps = _text(project, "app/api/dependencies.py")
     assert (
         "OrderServiceDep = Annotated[OrderService, Depends(get_order_service)]" in deps
     )
     assert deps.index("use_cases.items import") < deps.index("use_cases.orders import")
 
-    router = _text(project, "src/api/router.py")
-    assert "from src.api.routers import auth, items, orders" in router
+    router = _text(project, "app/api/router.py")
+    assert "from app.api.routers import auth, items, orders" in router
     assert "api_router.include_router(orders.router)" in router
     assert router.index("orders.router") < router.index(ANCHOR_ROUTERS)
 
-    models = _text(project, "src/infra/db/models/__init__.py")
+    models = _text(project, "app/infra/db/models/__init__.py")
     assert (
         models.index("models.item import")
         < models.index("models.order import")
@@ -145,8 +145,8 @@ def test_second_module_chains_migrations_and_sorts_router_imports(
     first = add_module(project, build_names("orders", None, None), fmt=False)
     second = add_module(project, build_names("customers", None, None), fmt=False)
 
-    assert "from src.api.routers import auth, customers, items, orders" in _text(
-        project, "src/api/router.py"
+    assert "from app.api.routers import auth, customers, items, orders" in _text(
+        project, "app/api/router.py"
     )
 
     orders_file = next(
@@ -171,8 +171,8 @@ def test_compound_name_is_not_substituted_twice(project: Path) -> None:
         content = _text(project, rel)
         assert "line_line" not in content
         assert "LineLine" not in content
-    assert "class LineItem:" in _text(project, "src/domain/entities/line_item.py")
-    assert 'prefix="/line_items"' in _text(project, "src/api/routers/line_items.py")
+    assert "class LineItem:" in _text(project, "app/domain/entities/line_item.py")
+    assert 'prefix="/line_items"' in _text(project, "app/api/routers/line_items.py")
 
 
 def test_existing_module_is_rejected_without_changes(project: Path) -> None:
@@ -191,9 +191,9 @@ def test_sample_module_name_conflicts(project: Path) -> None:
 
 
 def test_missing_anchor_writes_nothing(project: Path) -> None:
-    router = project / "src/api/router.py"
+    router = project / "app/api/router.py"
     router.write_text(
-        _text(project, "src/api/router.py").replace(f"# {ANCHOR_ROUTERS}", "# removed"),
+        _text(project, "app/api/router.py").replace(f"# {ANCHOR_ROUTERS}", "# removed"),
         encoding="utf-8",
     )
     before = _snapshot(project)
@@ -205,12 +205,12 @@ def test_missing_anchor_writes_nothing(project: Path) -> None:
 def test_dry_run_writes_nothing(project: Path) -> None:
     before = _snapshot(project)
     result = add_module(project, build_names("orders", None, None), dry_run=True)
-    assert "src/api/routers/orders.py" in result.created
+    assert "app/api/routers/orders.py" in result.created
     assert _snapshot(project) == before
 
 
 def test_crlf_files_stay_crlf(project: Path) -> None:
-    router = project / "src/api/router.py"
+    router = project / "app/api/router.py"
     router.write_bytes(router.read_bytes().replace(b"\n", b"\r\n"))
     add_module(project, build_names("orders", None, None), fmt=False)
     raw = router.read_bytes()
@@ -224,10 +224,10 @@ def test_not_a_project(tmp_path: Path) -> None:
 
 
 def test_import_helpers() -> None:
-    source = '"""doc"""\n\nimport os\n\nfrom src.a import X\nfrom src.c import Z\n'
-    out = insert_import(source, "from src.b import Y")
-    assert out.index("src.a") < out.index("src.b") < out.index("src.c")
-    assert insert_import(out, "from src.b import Y") == out  # 幂等
+    source = '"""doc"""\n\nimport os\n\nfrom app.a import X\nfrom app.c import Z\n'
+    out = insert_import(source, "from app.b import Y")
+    assert out.index("app.a") < out.index("app.b") < out.index("app.c")
+    assert insert_import(out, "from app.b import Y") == out  # 幂等
 
     wrapped = add_name_to_import("from pkg import aaaaaaaa, bbbbbbbb\n", "pkg", "cccc")
     assert wrapped == "from pkg import aaaaaaaa, bbbbbbbb, cccc\n"
@@ -251,7 +251,7 @@ def test_cli_add_module(project: Path, capsys: pytest.CaptureFixture[str]) -> No
     )
     assert code == 0
     out = capsys.readouterr().out
-    assert "src/api/routers/orders.py" in out
+    assert "app/api/routers/orders.py" in out
     assert "/api/v1/orders" in out
     assert (project / "tests" / "test_orders.py").is_file()
 

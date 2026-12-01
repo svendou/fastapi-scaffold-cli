@@ -67,8 +67,8 @@ def test_default_keeps_migration_and_explains_next_step(project: Path) -> None:
     notes = _remove(project, "orders")
     assert (project / migration).is_file()
     assert any("drop orders" in note for note in notes)
-    assert not (project / "src/api/routers/orders.py").exists()
-    router = (project / "src/api/router.py").read_text(encoding="utf-8")
+    assert not (project / "app/api/routers/orders.py").exists()
+    router = (project / "app/api/router.py").read_text(encoding="utf-8")
     assert "orders" not in router
 
 
@@ -86,7 +86,7 @@ def test_singular_is_read_from_code(project: Path) -> None:
     add_module(project, build_names("movies", "movie", None), fmt=False)
     plan = plan_removal(project, "movies")
     assert plan.names.singular == "movie"
-    assert "src/domain/entities/movie.py" in plan.delete
+    assert "app/domain/entities/movie.py" in plan.delete
     assert not plan.not_found
 
 
@@ -99,10 +99,10 @@ def test_compound_name(project: Path) -> None:
 
 def test_can_remove_sample_items_module(project: Path) -> None:
     plan = plan_removal(project, "items")
-    assert "src/api/routers/items.py" in plan.delete
+    assert "app/api/routers/items.py" in plan.delete
     apply_removal(plan, fmt=False)
-    router = (project / "src/api/router.py").read_text(encoding="utf-8")
-    assert "from src.api.routers import auth\n" in router
+    router = (project / "app/api/router.py").read_text(encoding="utf-8")
+    assert "from app.api.routers import auth\n" in router
     assert "items.router" not in router
 
 
@@ -115,7 +115,7 @@ def test_missing_module_and_reserved_names(project: Path) -> None:
 
 def test_manual_edits_are_skipped_not_fatal(project: Path) -> None:
     add_module(project, build_names("orders", None, None), fmt=False)
-    router = project / "src/api/router.py"
+    router = project / "app/api/router.py"
     router.write_text(
         router.read_text(encoding="utf-8").replace(
             "api_router.include_router(orders.router)\n", ""
@@ -135,7 +135,7 @@ def test_dry_run_and_confirmation(
     before = _snapshot(project)
 
     assert main(["remove", "orders", "--path", str(project), "--dry-run"]) == 0
-    assert "src/api/routers/orders.py" in capsys.readouterr().out
+    assert "app/api/routers/orders.py" in capsys.readouterr().out
     assert _snapshot(project) == before
 
     # 非交互环境（测试中 stdin 不是终端）且没有 --yes：拒绝执行
@@ -151,7 +151,7 @@ def test_dry_run_and_confirmation(
 
     monkeypatch.setattr("builtins.input", lambda _prompt: "y")
     assert main(["remove", "orders", "--path", str(project), "--no-format"]) == 0
-    assert not (project / "src/api/routers/orders.py").exists()
+    assert not (project / "app/api/routers/orders.py").exists()
 
 
 def test_cli_remove_with_yes(project: Path) -> None:

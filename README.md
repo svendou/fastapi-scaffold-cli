@@ -141,7 +141,7 @@ fastapi-scaffold new ./order-service --title "订单服务" --port 18090
 ```bash
 cd order-service
 uv sync
-uv run python -m src.main                # http://localhost:18089/docs
+uv run python -m app.main                # http://localhost:18089/docs
 ```
 
 需要数据库 / Redis 时（默认都关闭，关闭时完全不连接）：

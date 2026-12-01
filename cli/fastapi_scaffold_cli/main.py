@@ -212,7 +212,7 @@ def _run_new(args: argparse.Namespace) -> int:
         "\n下一步：\n"
         f"  cd {target}\n"
         "  uv sync\n"
-        "  uv run python -m src.main\n"
+        "  uv run python -m app.main\n"
         "  fastapi-scaffold add orders --label 订单   # 新增业务模块\n"
         "\n数据库 / Redis 默认不使用；需要时在 config.toml 中开启，在 .env 中填写连接地址（见 README.md）\n"
         "开发规范见 AGENTS.md（AI 编码助手会自动读取）"

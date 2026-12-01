@@ -35,7 +35,7 @@ dev = [
 ]
 
 [tool.fastapi]
-entrypoint = "src.main:app"
+entrypoint = "app.main:app"
 
 [[tool.uv.index]]
 url = "https://mirrors.aliyun.com/pypi/simple/"
@@ -44,7 +44,7 @@ default = true
 [tool.ruff]
 target-version = "py311"
 line-length = 88
-src = ["."]  # 项目根目录下的 src / tests 都是一方包
+src = ["."]  # 项目根目录下的 app / tests 都是一方包
 
 [tool.ruff.lint]
 select = ["E", "F", "W", "I", "N", "UP", "B", "SIM", "ASYNC", "S", "RUF"]
