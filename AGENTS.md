@@ -118,7 +118,7 @@ RequestContextMiddleware   生成/透传 X-Request-ID，访问日志，未捕获
 
 ## 4. 项目与模块操作
 
-本节以 CLI **v0.3.1** 的模块生成行为为准。先用 `fastapi-scaffold --version` 核对版本。v0.2.1–v0.2.9 的 `add` 直接生成数据库 CRUD；v0.3.0 的 `add` 生成可对接上游的查询样板，`add --db` 仍会生成 CRUD 和建表迁移。已有模块以生成时的文件为准。
+本节的模块骨架适用于 CLI **v0.3.1 和 v0.3.2**。先用 `fastapi-scaffold --version` 核对版本。v0.2.1–v0.2.9 的 `add` 直接生成数据库 CRUD；v0.3.0 的 `add` 生成可对接上游的查询样板，`add --db` 仍会生成 CRUD 和建表迁移。已有模块以生成时的文件为准。
 
 新增模块先用 4.0 中对应的命令创建骨架，再按业务实现。删除已生成的模块按 4.5 操作。
 
