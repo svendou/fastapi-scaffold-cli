@@ -75,7 +75,14 @@ class AuthSettings(BaseModel):
 
 
 class DatabaseSettings(BaseModel):
-    url: SecretStr = SecretStr("postgresql+asyncpg://app:app@localhost:5432/appdb")
+    """数据库默认关闭。开启后必须提供连接地址，项目不负责部署数据库。"""
+
+    enabled: bool = False
+    # 例：postgresql+asyncpg://user:password@host:5432/dbname（含密码，放 .env 的 DATABASE__URL）
+    url: SecretStr | None = None
+    # 部署时（deploy.sh）是否自动执行迁移。默认关闭：连接已有的线上库时不会被改动表结构；
+    # 表结构由本项目的 alembic 管理时再开启。应用启动本身从不建表
+    migrate_on_deploy: bool = False
     pool_size: int = 10
     max_overflow: int = 20
     pool_timeout: float = 30
@@ -84,9 +91,12 @@ class DatabaseSettings(BaseModel):
 
 
 class RedisSettings(BaseModel):
-    # 关闭后自动降级为进程内缓存/限流/任务队列，便于无 Redis 的本地开发与测试
-    enabled: bool = True
-    url: SecretStr = SecretStr("redis://localhost:6379/0")
+    """Redis 默认关闭：缓存 / 限流 / 任务队列使用进程内实现（单进程有效，多 worker 间不共享）。
+    开启后必须提供连接地址，项目不负责部署 Redis。"""
+
+    enabled: bool = False
+    # 例：redis://:password@host:6379/0（含密码，放 .env 的 REDIS__URL）
+    url: SecretStr | None = None
     max_connections: int = 50
     socket_timeout: float = 5
     socket_connect_timeout: float = 5
@@ -166,6 +176,19 @@ class Settings(BaseSettings):
 
     @model_validator(mode="after")
     def _check_production_safety(self) -> Self:
+        # 开关打开就必须给出连接地址，避免带着占位地址启动后才在请求时报错
+        if self.database.enabled and not _has_value(self.database.url):
+            raise ValueError(
+                "database.enabled=true 时必须配置数据库地址：在 .env 设置 DATABASE__URL，"
+                "如 postgresql+asyncpg://user:password@host:5432/dbname"
+            )
+        if self.database.enabled:
+            _check_database_url(self.database.url.get_secret_value())
+        if self.redis.enabled and not _has_value(self.redis.url):
+            raise ValueError(
+                "redis.enabled=true 时必须配置 Redis 地址：在 .env 设置 REDIS__URL，"
+                "如 redis://:password@host:6379/0"
+            )
         if self.app.env == "prod":
             secret = self.auth.secret_key.get_secret_value()
             if secret == DEFAULT_SECRET_KEY or len(secret) < 32:
@@ -175,6 +198,28 @@ class Settings(BaseSettings):
             if "*" in self.cors_origins:
                 raise ValueError("生产环境 cors_origins 不允许使用 *")
         return self
+
+
+# 支持的数据库与对应的异步驱动；sqlite 仅用于测试
+SUPPORTED_DATABASE_SCHEMES = {
+    "postgresql+asyncpg": "postgresql+asyncpg://user:password@host:5432/dbname",
+    "mysql+aiomysql": "mysql+aiomysql://user:password@host:3306/dbname?charset=utf8mb4",
+    "sqlite+aiosqlite": "sqlite+aiosqlite:///./app.db",
+}
+
+
+def _check_database_url(url: str) -> None:
+    scheme = url.split("://", 1)[0].lower()
+    if scheme in SUPPORTED_DATABASE_SCHEMES:
+        return
+    examples = "；".join(SUPPORTED_DATABASE_SCHEMES.values())
+    raise ValueError(
+        f"DATABASE__URL 使用了不支持的驱动 {scheme!r}，必须使用异步驱动，例如：{examples}"
+    )
+
+
+def _has_value(secret: SecretStr | None) -> bool:
+    return secret is not None and bool(secret.get_secret_value().strip())
 
 
 @lru_cache

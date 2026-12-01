@@ -21,21 +21,22 @@ async def liveness() -> dict[str, str]:
     "/ready",
     summary="就绪探针",
     description=(
-        "检查数据库和缓存是否都可用，全部可用返回 200，任一不可用返回 503，"
-        "响应体的 checks 字段给出各依赖的状态。供负载均衡和部署脚本使用。"
+        "检查已启用的依赖（数据库、缓存）是否可用，全部可用返回 200，任一不可用返回 503；"
+        "未启用的依赖不检查。响应体的 checks 字段给出各依赖的状态。供负载均衡和部署脚本使用。"
     ),
 )
 async def readiness(request: Request) -> JSONResponse:
     state = request.app.state
     checks: dict[str, bool] = {}
 
-    try:
-        async with state.engine.connect() as conn:
-            await conn.execute(text("SELECT 1"))
-        checks["database"] = True
-    except Exception as exc:
-        logger.warning("就绪检查：数据库不可用 {}", exc)
-        checks["database"] = False
+    if state.engine is not None:  # 数据库未启用时不检查
+        try:
+            async with state.engine.connect() as conn:
+                await conn.execute(text("SELECT 1"))
+            checks["database"] = True
+        except Exception as exc:
+            logger.warning("就绪检查：数据库不可用 {}", exc)
+            checks["database"] = False
 
     try:
         checks["cache"] = await state.cache.ping()

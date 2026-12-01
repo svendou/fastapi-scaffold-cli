@@ -78,15 +78,8 @@ def _write_env(opts: ProjectOptions) -> None:
     example = opts.target / ".env.example"
     if not example.is_file():
         return
-    pg_password = secrets.token_hex(16)
-    redis_password = secrets.token_hex(16)
-    values = {
-        "AUTH__SECRET_KEY": secrets.token_urlsafe(48),
-        "POSTGRES_PASSWORD": pg_password,
-        "REDIS_PASSWORD": redis_password,
-        "DATABASE__URL": f"postgresql+asyncpg://app:{pg_password}@localhost:5432/appdb",
-        "REDIS__URL": f"redis://:{redis_password}@localhost:6379/0",
-    }
+    # 只生成应用自己的密钥；数据库 / Redis 默认关闭，连接地址由使用者按需填写
+    values = {"AUTH__SECRET_KEY": secrets.token_urlsafe(48)}
     lines = []
     for line in example.read_text(encoding="utf-8").splitlines():
         key = line.split("=", 1)[0].strip()
@@ -106,13 +99,26 @@ def _write_readme(opts: ProjectOptions) -> None:
 
 ```bash
 uv sync
-docker compose up -d postgres redis   # 或在 .env 中设置 REDIS__ENABLED=false 跳过 Redis
-uv run alembic upgrade head
 uv run python -m src.main
 ```
 
 - 接口文档：http://localhost:{opts.port}/docs
 - 健康检查：http://localhost:{opts.port}/health/ready
+
+## 数据库 / Redis（默认不使用，按需开启）
+
+项目只负责连接和使用，不会创建或启动数据库，启动时也不会建表。需要时在 `.env` 中填写：
+
+```bash
+DATABASE__ENABLED=true
+DATABASE__URL=postgresql+asyncpg://user:password@host:5432/dbname
+# MySQL：mysql+aiomysql://user:password@host:3306/dbname?charset=utf8mb4
+
+REDIS__ENABLED=true
+REDIS__URL=redis://:password@host:6379/0
+```
+
+表结构由本项目管理时，执行 `uv run alembic upgrade head` 建表；连接已有的库则不需要。
 """
     (opts.target / "README.md").write_text(readme, encoding="utf-8", newline="")
 

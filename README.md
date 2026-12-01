@@ -3,9 +3,12 @@
 一条命令生成 **FastAPI 大型后端项目**，再用另一条命令往项目里加业务模块。
 支持 Linux / macOS / Windows，单个可执行文件，**模板已内置，生成项目不需要联网**。
 
-生成的项目包含：分层架构（domain / application / infra / api）、PostgreSQL + SQLAlchemy 2.0 async + Alembic、
+生成的项目包含：分层架构（domain / application / infra / api）、SQLAlchemy 2.0 async + Alembic（支持 PostgreSQL / MySQL）、
 Redis 缓存与限流、ARQ 后台任务、JWT 认证、统一响应与异常、结构化日志、Docker 两阶段构建、
 带自动回滚的 `deploy.sh`、无 Docker 的 GitHub Actions CI，以及给 AI 编码助手读的 `AGENTS.md`。
+
+**数据库和 Redis 默认都不使用**，生成后不配置任何外部服务就能直接运行。需要时在配置里打开开关、填写连接地址即可；
+项目只负责连接和使用，不会创建、启动或部署数据库，也不会擅自改动已有库的表结构。
 
 ---
 
@@ -138,10 +141,21 @@ fastapi-scaffold new ./order-service --title "订单服务" --port 18090
 ```bash
 cd order-service
 uv sync
-docker compose up -d postgres redis      # 没有 Docker 时在 .env 加 REDIS__ENABLED=false
-uv run alembic upgrade head
 uv run python -m src.main                # http://localhost:18089/docs
 ```
+
+需要数据库 / Redis 时，在项目的 `.env` 中填写（默认都关闭，关闭时完全不连接）：
+
+```bash
+DATABASE__ENABLED=true
+DATABASE__URL=postgresql+asyncpg://user:password@host:5432/dbname
+# MySQL：DATABASE__URL=mysql+aiomysql://user:password@host:3306/dbname?charset=utf8mb4
+
+REDIS__ENABLED=true
+REDIS__URL=redis://:password@host:6379/0
+```
+
+表结构由本项目管理时执行 `uv run alembic upgrade head` 建表；连接已有的库则不需要。
 
 生成的项目需要 [uv](https://docs.astral.sh/uv/) 与 Python 3.11+；CLI 本身不依赖它们。
 

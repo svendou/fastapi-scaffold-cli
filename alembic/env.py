@@ -21,7 +21,15 @@ target_metadata = Base.metadata
 
 def _database_url() -> str:
     override = context.get_x_argument(as_dictionary=True).get("url")
-    return override or get_settings().database.url.get_secret_value()
+    if override:
+        return override
+    database = get_settings().database
+    if not database.enabled or database.url is None:
+        raise SystemExit(
+            "数据库未启用：在 config.toml 设置 [database] enabled = true 并在 .env 配置 DATABASE__URL，"
+            "或用 alembic -x url=... 临时指定"
+        )
+    return database.url.get_secret_value()
 
 
 def _configure(connection: Connection | None = None, url: str | None = None) -> None:

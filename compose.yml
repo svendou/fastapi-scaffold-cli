@@ -1,16 +1,21 @@
-# 部署编排：api（Web）+ worker（ARQ 后台任务）+ migrate（一次性迁移）+ postgres + redis
-# 密码等敏感值来自同目录 .env（compose 自动读取用于变量替换），缺失时直接报错而不是用默认值
+# 部署编排：只部署应用本身，不部署数据库 / Redis。
+#   api      Web 服务（默认部署）
+#   worker   ARQ 后台任务进程（可选，需要 Redis）：在 .env 设置 COMPOSE_PROFILES=worker 后才会启动
+#   migrate  一次性数据库迁移，由 deploy.sh 在切换新版本前执行；未启用数据库时自动跳过
+#
+# 数据库与 Redis 由你自行提供：在 .env 中设置 DATABASE__ENABLED / DATABASE__URL、REDIS__ENABLED / REDIS__URL。
+# 它们运行在宿主机上时，容器内的 localhost 指向容器自己，请把地址写成 host.docker.internal
+# （下面的 extra_hosts 已让 Linux 也支持这个主机名），或直接写宿主机 / 数据库服务器的 IP。
 
 name: ${COMPOSE_PROJECT_NAME:-fastapi-app}
 
 x-app: &app
   image: ${IMAGE_NAME:-fastapi-app}:${IMAGE_TAG:-latest}
   env_file: .env
-  environment: &app-env
+  environment:
     APP__ENV: prod
-    DATABASE__URL: postgresql+asyncpg://app:${POSTGRES_PASSWORD:?请在 .env 设置 POSTGRES_PASSWORD}@postgres:5432/appdb
-    REDIS__URL: redis://:${REDIS_PASSWORD:?请在 .env 设置 REDIS_PASSWORD}@redis:6379/0
-    REDIS__ENABLED: "true"
+  extra_hosts:
+    - "host.docker.internal:host-gateway"
   init: true
   read_only: true
   tmpfs:
@@ -33,17 +38,12 @@ services:
       dockerfile: Dockerfile
     restart: unless-stopped
     environment:
-      <<: *app-env
+      APP__ENV: prod
       SERVER__WORKERS: ${API_WORKERS:-2}
       # 容器网络内的请求来自 Docker 网关，信任其转发的客户端 IP（前面还有 Nginx 时改成 Nginx 地址）
       SERVER__FORWARDED_ALLOW_IPS: "*"
     ports:
       - "${API_PORT:-18089}:18089"
-    depends_on:
-      postgres:
-        condition: service_healthy
-      redis:
-        condition: service_healthy
     healthcheck:
       test: ["CMD", "python", "-m", "src.healthcheck"]
       interval: 15s
@@ -57,13 +57,9 @@ services:
 
   worker:
     <<: *app
+    profiles: ["worker"]            # 默认不启动；需要 Redis
     command: ["arq", "src.infra.tasks.worker.WorkerSettings"]
     restart: unless-stopped
-    depends_on:
-      redis:
-        condition: service_healthy
-      postgres:
-        condition: service_healthy
     healthcheck:
       test: ["CMD", "arq", "--check", "src.infra.tasks.worker.WorkerSettings"]
       interval: 30s
@@ -74,86 +70,8 @@ services:
     mem_limit: ${WORKER_MEM_LIMIT:-512m}
     cpus: ${WORKER_CPUS:-1}
 
-  # 一次性迁移任务：deploy.sh 在切换新版本前执行 `docker compose run --rm migrate`
   migrate:
     <<: *app
-    command: ["alembic", "upgrade", "head"]
-    restart: "no"
     profiles: ["tools"]
-    depends_on:
-      postgres:
-        condition: service_healthy
-
-  postgres:
-    image: postgres:16-alpine
-    restart: unless-stopped
-    environment:
-      POSTGRES_USER: app
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?请在 .env 设置 POSTGRES_PASSWORD}
-      POSTGRES_DB: appdb
-      TZ: Asia/Shanghai
-    command:
-      - postgres
-      - -c
-      - shared_buffers=256MB
-      - -c
-      - max_connections=200
-      - -c
-      - idle_in_transaction_session_timeout=60000   # 防止事务泄漏长期占用连接
-    volumes:
-      - postgres_data:/var/lib/postgresql/data
-    ports:
-      - "127.0.0.1:${POSTGRES_PORT:-5432}:5432"     # 只绑定本机，便于宿主机开发/运维，不对公网暴露
-    healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U app -d appdb"]
-      interval: 10s
-      timeout: 5s
-      retries: 5
-      start_period: 10s
-    stop_grace_period: 60s
-    shm_size: 256m
-    mem_limit: ${POSTGRES_MEM_LIMIT:-1g}
-    security_opt:
-      - no-new-privileges:true
-    logging:
-      driver: json-file
-      options:
-        max-size: 10m
-        max-file: "3"
-
-  redis:
-    image: redis:7-alpine
-    restart: unless-stopped
-    command:
-      - redis-server
-      - --requirepass
-      - ${REDIS_PASSWORD:?请在 .env 设置 REDIS_PASSWORD}
-      - --appendonly
-      - "yes"                       # ARQ 任务队列需要持久化，避免重启丢任务
-      - --maxmemory
-      - 256mb
-      - --maxmemory-policy
-      - noeviction                  # 队列数据不能被淘汰；缓存务必设置 TTL
-    environment:
-      REDISCLI_AUTH: ${REDIS_PASSWORD}
-    volumes:
-      - redis_data:/data
-    ports:
-      - "127.0.0.1:${REDIS_PORT:-6379}:6379"
-    healthcheck:
-      test: ["CMD", "redis-cli", "ping"]
-      interval: 10s
-      timeout: 3s
-      retries: 5
-    mem_limit: ${REDIS_MEM_LIMIT:-384m}
-    security_opt:
-      - no-new-privileges:true
-    logging:
-      driver: json-file
-      options:
-        max-size: 10m
-        max-file: "3"
-
-volumes:
-  postgres_data:
-  redis_data:
+    command: ["python", "-m", "src.migrate"]
+    restart: "no"

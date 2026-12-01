@@ -82,3 +82,31 @@ def test_cli_command_in_docs_is_not_rewritten(tmp_path: Path) -> None:
             text = path.read_text(encoding="utf-8")
             assert "fastapi-app" not in text, path
             assert "FastAPI App" not in text, path
+
+
+def test_new_project_does_not_require_database(tmp_path: Path) -> None:
+    target = tmp_path / "plain-api"
+    generate(_opts(target))
+    env = (target / ".env").read_text(encoding="utf-8")
+    assert "POSTGRES_PASSWORD" not in env
+    assert "\nDATABASE__URL=" not in env  # 只以注释形式出现
+    config = (target / "config.toml").read_text(encoding="utf-8")
+    assert "[database]\nenabled = false" in config
+    compose = (target / "compose.yml").read_text(encoding="utf-8")
+    assert "postgres" not in compose and "image: redis" not in compose
+
+
+def test_database_enabled_detection(tmp_path: Path, monkeypatch) -> None:
+    from fastapi_scaffold_cli.main import database_enabled
+
+    target = tmp_path / "svc"
+    generate(_opts(target))
+    monkeypatch.delenv("DATABASE__ENABLED", raising=False)
+    assert database_enabled(target) is False
+    env = target / ".env"
+    env.write_text(
+        env.read_text(encoding="utf-8") + "DATABASE__ENABLED=true\n", encoding="utf-8"
+    )
+    assert database_enabled(target) is True
+    monkeypatch.setenv("DATABASE__ENABLED", "false")
+    assert database_enabled(target) is False

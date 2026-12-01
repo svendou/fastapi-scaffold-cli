@@ -1,7 +1,9 @@
 """命令行入口：fastapi-scaffold <命令> [参数]。不带任何参数时列出全部命令。"""
 
 import argparse
+import os
 import sys
+import tomllib
 from pathlib import Path
 
 from fastapi_scaffold_cli import __version__
@@ -210,13 +212,33 @@ def _run_new(args: argparse.Namespace) -> int:
         "\n下一步：\n"
         f"  cd {target}\n"
         "  uv sync\n"
-        "  docker compose up -d postgres redis\n"
-        "  uv run alembic upgrade head\n"
         "  uv run python -m src.main\n"
         "  fastapi-scaffold add orders --label 订单   # 新增业务模块\n"
-        "\n开发规范见 AGENTS.md（AI 编码助手会自动读取）"
+        "\n数据库 / Redis 默认不使用；需要时在 .env 中开启并填写连接地址（见 README.md）\n"
+        "开发规范见 AGENTS.md（AI 编码助手会自动读取）"
     )
     return 0
+
+
+def database_enabled(project: Path) -> bool:
+    """按应用的配置优先级判断：环境变量 > .env > config.toml。读不出来时视为未启用。"""
+
+    def truthy(value: str) -> bool:
+        return value.strip().strip("\"'").lower() in {"1", "true", "yes", "on"}
+
+    if "DATABASE__ENABLED" in os.environ:
+        return truthy(os.environ["DATABASE__ENABLED"])
+    env_file = project / ".env"
+    if env_file.is_file():
+        for line in env_file.read_text(encoding="utf-8").splitlines():
+            key, sep, value = line.partition("=")
+            if sep and key.strip() == "DATABASE__ENABLED":
+                return truthy(value)
+    try:
+        config = tomllib.loads((project / "config.toml").read_text(encoding="utf-8"))
+    except (OSError, tomllib.TOMLDecodeError):
+        return False
+    return bool(config.get("database", {}).get("enabled", False))
 
 
 def _run_add(args: argparse.Namespace) -> int:
@@ -239,10 +261,15 @@ def _run_add(args: argparse.Namespace) -> int:
     if not args.dry_run:
         print(
             "\n下一步：\n"
-            "  uv run alembic upgrade head   # 建表\n"
-            "  uv run pytest                 # 样板测试已一并生成\n"
+            "  uv run pytest   # 样板测试已一并生成（用临时 SQLite，不需要真实数据库）\n"
             f"  接口：/api/v1/{names.plural}（需登录；字段按业务修改 DTO / 模型 / 迁移）"
         )
+        if not database_enabled(args.path.resolve()):
+            print(
+                "\n注意：这个项目还没有启用数据库，该模块的接口会返回 503。\n"
+                "  需要时在 .env 设置 DATABASE__ENABLED=true 和 DATABASE__URL；\n"
+                "  表结构由本项目管理时，再执行 uv run alembic upgrade head 建表"
+            )
     return 0
 
 

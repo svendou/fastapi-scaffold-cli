@@ -30,10 +30,17 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     state = app.state
 
     async with AsyncExitStack() as stack:
-        # 数据库
-        state.engine = create_engine(settings.database)
-        stack.push_async_callback(state.engine.dispose)
-        state.session_factory = create_session_factory(state.engine)
+        # 数据库：默认关闭；关闭时不创建连接，依赖数据库的接口返回 503 并提示开启方法
+        state.engine = None
+        state.session_factory = None
+        if settings.database.enabled:
+            state.engine = create_engine(settings.database)
+            stack.push_async_callback(state.engine.dispose)
+            state.session_factory = create_session_factory(state.engine)
+        else:
+            logger.info(
+                "database.enabled=false：未连接数据库，依赖数据库的接口将返回 503"
+            )
 
         # 出站 HTTP：全局复用连接池，并限制连接数
         state.http_client = httpx.AsyncClient(
@@ -46,7 +53,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         stack.push_async_callback(state.http_client.aclose)
 
         # Redis：缓存 / 限流 / 任务队列；关闭时降级为进程内实现
-        if settings.redis.enabled:
+        if settings.redis.enabled and settings.redis.url is not None:
             redis_url = settings.redis.url.get_secret_value()
             redis = Redis.from_url(
                 redis_url,
@@ -62,8 +69,8 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
             stack.push_async_callback(arq_pool.aclose)
             state.task_queue = ArqTaskQueue(arq_pool)
         else:
-            logger.warning(
-                "redis.enabled=false：缓存/限流/任务队列使用进程内实现，仅适用于开发测试"
+            logger.info(
+                "redis.enabled=false：缓存/限流/任务队列使用进程内实现（多 worker 之间不共享）"
             )
             state.cache = MemoryCache()
             state.rate_limiter = MemoryRateLimiter()

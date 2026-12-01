@@ -28,7 +28,9 @@ def settings(tmp_path) -> Settings:
     return Settings(
         _env_file=None,  # 不读取开发者本机的 .env
         app=AppSettings(env="test"),
-        database=DatabaseSettings(url=SecretStr(f"sqlite+aiosqlite:///{db_file}")),
+        database=DatabaseSettings(
+            enabled=True, url=SecretStr(f"sqlite+aiosqlite:///{db_file}")
+        ),
         redis=RedisSettings(enabled=False),
         auth=AuthSettings(secret_key=SecretStr("t" * 48), bcrypt_rounds=4),
         logging=LoggingSettings(level="WARNING"),

@@ -10,6 +10,11 @@ from src.infra.tasks.jobs import JOBS, JobFunc
 
 _settings = get_settings()
 setup_logging(_settings.logging)
+if not _settings.redis.enabled or _settings.redis.url is None:
+    raise SystemExit(
+        "ARQ worker 需要 Redis：设置 REDIS__ENABLED=true 和 REDIS__URL 后再启动。"
+        "不需要后台任务进程时不必启动 worker（未开启 Redis 时任务在 API 进程内执行）"
+    )
 
 
 async def on_startup(ctx: dict[str, Any]) -> None:

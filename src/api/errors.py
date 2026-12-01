@@ -13,6 +13,7 @@ from src.application.errors import (
     AppError,
     AuthenticationError,
     ConflictError,
+    FeatureDisabledError,
     IntegrationError,
     InvalidInputError,
     NotFoundError,
@@ -27,6 +28,7 @@ _STATUS_BY_ERROR: dict[type[AppError], int] = {
     AuthenticationError: status.HTTP_401_UNAUTHORIZED,
     PermissionDeniedError: status.HTTP_403_FORBIDDEN,
     IntegrationError: status.HTTP_502_BAD_GATEWAY,
+    FeatureDisabledError: status.HTTP_503_SERVICE_UNAVAILABLE,
 }
 
 

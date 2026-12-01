@@ -11,7 +11,7 @@ import httpx
 from fastapi import Depends, Query, Request
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 
-from src.application.errors import AuthenticationError
+from src.application.errors import AuthenticationError, FeatureDisabledError
 from src.application.ports import CacheStore, LanguageModel, TaskQueue, UnitOfWork
 from src.application.use_cases.auth import AuthService
 from src.application.use_cases.items import ItemService
@@ -28,8 +28,14 @@ async def get_settings(request: Request) -> Settings:
 
 
 async def get_uow(request: Request) -> AsyncIterator[UnitOfWork]:
+    session_factory = request.app.state.session_factory
+    if session_factory is None:
+        raise FeatureDisabledError(
+            "数据库未启用：在 config.toml 设置 [database] enabled = true，"
+            "并在 .env 配置 DATABASE__URL"
+        )
     # 退出时关闭 Session，未 commit 的修改自动回滚
-    async with request.app.state.session_factory() as session:
+    async with session_factory() as session:
         yield SqlAlchemyUnitOfWork(session)
 
 

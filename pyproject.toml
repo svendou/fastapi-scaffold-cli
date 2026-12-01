@@ -9,7 +9,8 @@ dependencies = [
     "pydantic-settings>=2.6",
     # 数据库
     "sqlalchemy[asyncio]>=2.0.36",
-    "asyncpg>=0.30",
+    "asyncpg>=0.30",   # PostgreSQL：DATABASE__URL=postgresql+asyncpg://...
+    "aiomysql>=0.2",   # MySQL：DATABASE__URL=mysql+aiomysql://...?charset=utf8mb4
     "alembic>=1.14",
     # 缓存 / 任务队列
     "redis>=5.2",

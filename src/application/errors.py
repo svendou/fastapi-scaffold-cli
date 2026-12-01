@@ -42,6 +42,13 @@ class PermissionDeniedError(AppError):
     default_message = "无操作权限"
 
 
+class FeatureDisabledError(AppError):
+    """依赖的基础设施（数据库 / Redis 等）在配置中未启用。"""
+
+    code = "FEATURE_DISABLED"
+    default_message = "所需功能未启用"
+
+
 class IntegrationError(AppError):
     code = "INTEGRATION_ERROR"
     default_message = "上游服务调用失败"

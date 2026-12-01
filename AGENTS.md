@@ -159,7 +159,8 @@ RequestContextMiddleware   生成/透传 X-Request-ID，访问日志，未捕获
 
    **看输出里的单数名**，不对就用 `--singular` 重来。
 4. **按业务修改样板**（见 4.3）。
-5. **验证**：`uv run alembic upgrade head && uv run ruff check . && uv run pytest`，全部通过再交付。
+5. **验证**：`uv run ruff check . && uv run pytest`，全部通过再交付（测试用临时 SQLite，不需要真实数据库）。
+   项目启用了数据库、且表结构由本项目管理时，再执行 `uv run alembic upgrade head` 建表（见第 9 节）。
 
 ### 4.2 命令做了什么
 
@@ -267,7 +268,7 @@ fastapi-scaffold new ./order-service --title "订单服务" --port 18090
 | `--no-git` / `--no-lock` | 不初始化 git / 不执行 `uv lock` | |
 
 会复制模板、替换项目名和端口、生成带**随机密钥**的 `.env`（不要打印、不要提交）、执行 `uv lock`、`git init`。
-然后 `cd` 进去执行 `uv sync`、`docker compose up -d postgres redis`（没有 Docker 时在 `.env` 加 `REDIS__ENABLED=false`）、`uv run alembic upgrade head`、`uv run python -m src.main`。
+然后 `cd` 进去执行 `uv sync`、`uv run python -m src.main` 即可启动。数据库和 Redis 默认不使用，需要时按第 5 节“数据库与 Redis”配置连接地址。
 
 ### 4.8 常见报错
 
@@ -304,11 +305,19 @@ fastapi-scaffold new ./order-service --title "订单服务" --port 18090
 
 ## 5. 关键约定
 
+**数据库与 Redis**：默认都不使用（`config.toml` 中 `enabled = false`），关闭时应用完全不连接它们、也不需要填写地址。项目**只负责连接和使用**：不创建、不启动数据库，应用启动时也不建表；库和表由使用者准备与管理。
+- 开启数据库：`.env` 设置 `DATABASE__ENABLED=true` 和 `DATABASE__URL`。PostgreSQL 用 `postgresql+asyncpg://user:password@host:5432/dbname`，MySQL 用 `mysql+aiomysql://user:password@host:3306/dbname?charset=utf8mb4`；写成不带异步驱动的地址（如 `mysql://`）时启动即报错并给出正确写法
+- 开启 Redis：`.env` 设置 `REDIS__ENABLED=true` 和 `REDIS__URL`。未开启时缓存 / 限流 / 任务队列在进程内实现（单进程有效）
+- 开关打开但没填地址，启动时直接报错，不会带着错误配置运行
+- 数据库未开启时，依赖数据库的接口（认证、业务模块）返回 503 `FEATURE_DISABLED`，并在消息中说明如何开启
+- 迁移：部署时只有 `database.migrate_on_deploy = true` 才自动执行（默认 `false`，连接已有的线上库时不会改动表结构）；需要时手动执行，见第 9 节
+- AI 不要替用户启动、创建或部署数据库 / Redis，也不要往 compose 里加数据库服务；只修改连接配置
+
 **事务**：一次请求一个 `UnitOfWork`。仓储只 `flush` 不提交；用例显式 `await uow.commit()`；未提交的修改在请求结束时自动回滚。唯一约束冲突在 commit 时转为 `ConflictError`。
 
-**缓存**：只通过 `CacheStore` 端口；值必须可 JSON 序列化（Pydantic 用 `model_dump(mode="json")`）；**必须设置 TTL**（TTL 从 `settings.cache.*` 读取）；写操作**提交成功后**再删除缓存。缓存是尽力而为的，Redis 故障时自动回落数据库。
+**缓存**：只通过 `CacheStore` 端口；值必须可 JSON 序列化（Pydantic 用 `model_dump(mode="json")`）；**必须设置 TTL**（TTL 从 `settings.cache.*` 读取）；写操作**提交成功后**再删除缓存。缓存是尽力而为的，Redis 故障时自动回落数据库；未开启 Redis 时使用进程内缓存。
 
-**后台任务**：在 `infra/tasks/jobs.py` 定义 `async def job(ctx, **kwargs)` 并加入 `JOBS`；业务层 `await tasks.enqueue("job", ...)`，放在 commit 之后，投递失败不影响主流程。生产由 `worker` 容器执行，`redis.enabled=false` 时进程内执行。
+**后台任务**：在 `infra/tasks/jobs.py` 定义 `async def job(ctx, **kwargs)` 并加入 `JOBS`；业务层 `await tasks.enqueue("job", ...)`，放在 commit 之后，投递失败不影响主流程。开启 Redis 并部署 `worker`（`.env` 设 `COMPOSE_PROFILES=worker`）时由独立进程执行；未开启 Redis 时在 API 进程内执行。
 
 **认证**：路由参数加 `user: CurrentUserDep` 即受保护。越权访问他人资源统一返回 404（不暴露资源是否存在）。
 
@@ -379,6 +388,11 @@ fastapi-scaffold new ./order-service --title "订单服务" --port 18090
 
 ## 9. 数据库迁移
 
+只在启用了数据库、且**表结构由本项目管理**时才需要；连接已有的库、表结构由别处维护时，不要执行迁移。
+
+- 本地建表 / 升级：`uv run alembic upgrade head`（使用 `.env` 中的 `DATABASE__URL`；也可用 `-x url=...` 临时指定）
+- 部署：`config.toml` 设 `[database] migrate_on_deploy = true` 后，`./deploy.sh deploy` 会在切换新版本前自动迁移；保持 `false` 时只能用 `./deploy.sh migrate` 手动执行
+- **迁移前请自行备份数据库**，部署脚本不会备份
 - 迁移文件只用 `alembic revision --autogenerate` 生成，再人工检查
 - `uv run alembic check` 用于确认模型与迁移一致（CI 中强制执行）
 - **迁移必须向后兼容（先加后删）**：部署时先迁移再切换版本，失败会回滚到旧镜像，旧代码必须能在新表结构上运行。删字段分两次发布：先停止使用，再删除
@@ -388,18 +402,20 @@ fastapi-scaffold new ./order-service --title "订单服务" --port 18090
 
 ## 10. 部署
 
-服务器（Linux + Docker Compose v2）：
+服务器（Linux + Docker Compose v2）。**只部署应用本身**，数据库 / Redis 由你自行提供并在 `.env` 中配置地址；它们在宿主机上时，容器内地址写 `host.docker.internal`。
 
 ```bash
-./deploy.sh deploy             # 构建 → 备份数据库 → 迁移 → 切换 → 健康检查，失败自动回滚
+./deploy.sh deploy             # 构建 → 迁移（仅 migrate_on_deploy=true 时）→ 切换 → 健康检查，失败自动回滚
 ./deploy.sh deploy --no-cache  # 拉取最新基础镜像全量构建
 ./deploy.sh rollback           # 回滚到上一个版本（镜像标签 :previous）
-./deploy.sh migrate | backup | status | logs [服务] [行数] | restart [服务] | shell [服务] | prune
+./deploy.sh migrate           # 手动执行迁移（启用了数据库时）
+./deploy.sh status | logs [服务] [行数] | restart [服务] | shell [服务] | prune
 ```
 
 - 镜像两阶段构建：`astral/uv` 安装依赖 → `python:3.11-slim-trixie` 运行，非 root、只读根文件系统
 - uvicorn 参数（workers、`limit_max_requests` 回收内存、优雅关闭等）全部来自 `settings.server`，本地 `python -m src.main` 与容器完全一致
-- 防内存膨胀：`limit_max_requests` 定期重启 worker、`MALLOC_ARENA_MAX=2`、compose `mem_limit`、PostgreSQL `idle_in_transaction_session_timeout`
+- 防内存膨胀：`limit_max_requests` 定期重启 worker、`MALLOC_ARENA_MAX=2`、compose `mem_limit`
+- 后台任务 `worker` 容器默认不部署；开启 Redis 后在 `.env` 设置 `COMPOSE_PROFILES=worker`，`deploy.sh` 会一并部署
 - 服务端口默认 `18089`
 
 ---
@@ -409,12 +425,11 @@ fastapi-scaffold new ./order-service --title "订单服务" --port 18090
 ```bash
 uv sync                                  # 安装依赖（含 dev 组）
 uv run pre-commit install                # 安装提交钩子
-docker compose up -d postgres redis      # 本地依赖（或 .env 设 REDIS__ENABLED=false 不用 Redis）
-uv run alembic upgrade head              # 迁移
+uv run alembic upgrade head              # 建表（仅启用数据库、且表结构由本项目管理时）
 fastapi-scaffold add orders --label 订单          # 新增业务模块（见第 4 节）
 fastapi-scaffold remove orders --dry-run         # 预览删除模块（见 4.5）
 uv run python -m src.main                # 启动（配置见 config.toml [server]）
 uv run fastapi dev                       # 或使用 FastAPI CLI 热重载
-uv run arq src.infra.tasks.worker.WorkerSettings   # 本地启动任务 worker
+uv run arq src.infra.tasks.worker.WorkerSettings   # 本地启动任务 worker（需要先开启 Redis）
 uv run ruff check . && uv run ruff format --check . && uv run pytest   # 提交前检查
 ```

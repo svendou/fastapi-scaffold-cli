@@ -2,17 +2,18 @@
 # =============================================================================
 # deploy.sh — 单机 Docker Compose 部署工具（在 Linux 服务器上运行）
 #
-#   ./deploy.sh deploy [--no-cache]   构建 → 备份 → 迁移 → 滚动替换 → 健康检查，失败自动回滚
+#   ./deploy.sh deploy [--no-cache]   构建 → 迁移 → 滚动替换 → 健康检查，失败自动回滚
 #   ./deploy.sh rollback              回滚到上一次成功部署的镜像
-#   ./deploy.sh migrate               仅执行数据库迁移（使用当前镜像）
-#   ./deploy.sh backup                备份 PostgreSQL 到 backups/
+#   ./deploy.sh migrate               手动执行数据库迁移（使用当前镜像；未启用数据库时跳过）
 #   ./deploy.sh status | logs [服务] [行数] | restart [服务] | stop | shell [服务] | prune
 #
 # 设计要点
-#   1. 迁移在切换流量之前、用新镜像以一次性容器执行；迁移失败则旧版本继续服务，零影响
-#   2. 每次成功部署把镜像额外打上 :previous 与 :<git sha> 标签，回滚只需重新打标签
-#   3. 迁移前自动备份数据库；迁移必须向后兼容（先加后删），否则镜像回滚后旧代码可能不可用
-#   4. 并发保护：同一时间只允许一个部署进程
+#   1. 只部署应用本身。数据库 / Redis 由你自行提供，在 .env 中开启并配置连接地址；本脚本不部署、不备份它们
+#   2. 部署时只有 database.migrate_on_deploy=true 才自动迁移（默认不动表结构，适合连接已有的线上库）；
+#      迁移在切换流量之前、用新镜像以一次性容器执行，失败则旧版本继续服务
+#   3. 每次成功部署把镜像额外打上 :previous 与 :<git sha> 标签，回滚只需重新打标签
+#   4. 迁移必须向后兼容（先加后删），否则镜像回滚后旧代码可能不可用；迁移前请自行备份数据库
+#   5. 后台任务 worker 默认不部署；需要时在 .env 设置 COMPOSE_PROFILES=worker（并开启 Redis）
 # =============================================================================
 
 if [ -z "${BASH_VERSION:-}" ]; then exec bash "$0" "$@"; fi
@@ -23,11 +24,7 @@ cd "$PROJECT_DIR"
 
 readonly COMPOSE_FILE="${COMPOSE_FILE:-compose.yml}"
 readonly IMAGE_NAME="${IMAGE_NAME:-fastapi-app}"
-readonly APP_SERVICES=(api worker)
 readonly WAIT_TIMEOUT="${WAIT_TIMEOUT:-180}"
-readonly BACKUP_DIR="${BACKUP_DIR:-$PROJECT_DIR/backups}"
-readonly BACKUP_KEEP="${BACKUP_KEEP:-10}"
-readonly BACKUP_BEFORE_MIGRATE="${BACKUP_BEFORE_MIGRATE:-1}"
 readonly MIN_FREE_GB="${MIN_FREE_GB:-3}"
 readonly LOCK_FILE="$PROJECT_DIR/.deploy.lock"
 export IMAGE_NAME
@@ -43,15 +40,28 @@ trap 'warn "第 ${LINENO} 行命令失败：${BASH_COMMAND}"' ERR
 
 compose() { docker compose -f "$COMPOSE_FILE" "$@"; }
 
+# 要部署的应用服务：api 总是部署；COMPOSE_PROFILES（环境变量或 .env）包含 worker 时加上 worker
+app_services() {
+    local profiles="${COMPOSE_PROFILES:-}"
+    if [[ -z "$profiles" && -f .env ]]; then
+        profiles=$(sed -n 's/^COMPOSE_PROFILES=//p' .env | tail -1 | tr -d "\"' ")
+    fi
+    if [[ ",$profiles," == *",worker,"* ]]; then
+        echo "api worker"
+    else
+        echo "api"
+    fi
+}
+
 # ---------------------------------------------------------------- 前置检查 ---
 preflight() {
     command -v docker >/dev/null 2>&1 || die "未安装 docker"
     docker compose version >/dev/null 2>&1 || die "需要 Docker Compose v2（docker compose）"
     docker info >/dev/null 2>&1 || die "Docker 守护进程未运行或当前用户无权限"
     [[ -f "$COMPOSE_FILE" ]] || die "找不到 $COMPOSE_FILE"
-    [[ -f .env ]] || die "缺少 .env：cp .env.example .env 并填写（或用 scripts/new_project.py 生成）"
-    grep -Eq '^(AUTH__SECRET_KEY|POSTGRES_PASSWORD|REDIS_PASSWORD)=CHANGE_ME' .env \
-        && die ".env 中仍有 CHANGE_ME 占位值，请先替换为随机密钥"
+    [[ -f .env ]] || die "缺少 .env：cp .env.example .env 并填写（fastapi-scaffold new 会自动生成）"
+    grep -Eq '^AUTH__SECRET_KEY=CHANGE_ME' .env \
+        && die ".env 中 AUTH__SECRET_KEY 仍是占位值，请替换为随机密钥"
     compose config --quiet || die "compose 配置校验失败"
     [[ "$WAIT_TIMEOUT" =~ ^[1-9][0-9]*$ ]] || die "WAIT_TIMEOUT 必须是正整数"
 
@@ -73,31 +83,23 @@ acquire_lock() {
 image_exists() { docker image inspect "$1" >/dev/null 2>&1; }
 git_rev()      { git rev-parse --short HEAD 2>/dev/null || date +%Y%m%d%H%M%S; }
 
-# ---------------------------------------------------------------- 数据库 ---
-backup_db() {
-    mkdir -p "$BACKUP_DIR"
-    compose up -d --wait postgres >/dev/null
-    local file="$BACKUP_DIR/appdb_$(date +%Y%m%d_%H%M%S).sql.gz"
-    log "备份数据库 → $file"
-    compose exec -T postgres pg_dump -U app -d appdb --no-owner --clean --if-exists \
-        | gzip > "$file.part" || { rm -f "$file.part"; die "数据库备份失败"; }
-    mv "$file.part" "$file"
-    # 只保留最近 BACKUP_KEEP 份
-    ls -1t "$BACKUP_DIR"/appdb_*.sql.gz 2>/dev/null | tail -n +"$((BACKUP_KEEP + 1))" | xargs -r rm -f
-}
-
+# ---------------------------------------------------------------- 数据库迁移 ---
 run_migrations() {
-    log "执行数据库迁移（一次性容器：alembic upgrade head）"
-    compose --profile tools run --rm --no-deps migrate
+    # 部署时：python -m src.migrate 自行判断（未启用数据库或 migrate_on_deploy=false 时跳过并成功退出）
+    # 手动 ./deploy.sh migrate：加 --force，只要启用了数据库就执行
+    log "数据库迁移（一次性容器：python -m src.migrate $*）"
+    compose --profile tools run --rm --no-deps migrate python -m src.migrate "$@"
 }
 
 # ---------------------------------------------------------------- 部署 ---
 switch_to() {
     # 把指定镜像设为 :latest 并滚动替换应用容器，等待健康检查通过
     local image="$1"
+    local -a services
+    read -r -a services <<< "$(app_services)"
     docker tag "$image" "$IMAGE_NAME:latest"
     compose up -d --no-build --pull never --remove-orphans \
-        --wait --wait-timeout "$WAIT_TIMEOUT" "${APP_SERVICES[@]}"
+        --wait --wait-timeout "$WAIT_TIMEOUT" "${services[@]}"
 }
 
 deploy() {
@@ -109,38 +111,37 @@ deploy() {
     local started=$SECONDS rev candidate
     rev=$(git_rev)
     candidate="$IMAGE_NAME:$rev"
+    log "部署服务：$(app_services)"
 
-    step "1/5 构建镜像 $candidate"
+    step "1/4 构建镜像 $candidate"
     IMAGE_TAG="$rev" compose build "${build_args[@]}" api
     image_exists "$candidate" || die "构建产物 $candidate 不存在"
 
-    step "2/5 启动依赖服务"
-    compose up -d --wait --wait-timeout "$WAIT_TIMEOUT" postgres redis
-
-    step "3/5 备份 + 迁移"
-    [[ "$BACKUP_BEFORE_MIGRATE" == "1" ]] && backup_db
+    step "2/4 数据库迁移"
     if ! IMAGE_TAG="$rev" run_migrations; then
         die "迁移失败，旧版本未受影响、仍在运行。修复后重新部署"
     fi
 
-    step "4/5 切换到新版本"
+    step "3/4 切换到新版本"
     # 记录当前正在运行的镜像，作为回滚目标
     if image_exists "$IMAGE_NAME:latest"; then
         docker tag "$IMAGE_NAME:latest" "$IMAGE_NAME:previous"
     fi
     if ! switch_to "$candidate"; then
         warn "新版本未通过健康检查，最近日志："
-        compose logs --tail 80 "${APP_SERVICES[@]}" || true
+        # shellcheck disable=SC2046  # 服务名不含空格，按空格拆分
+        compose logs --tail 80 $(app_services) || true
         if image_exists "$IMAGE_NAME:previous"; then
             warn "自动回滚到 $IMAGE_NAME:previous"
             switch_to "$IMAGE_NAME:previous" || die "回滚失败，请人工介入（./deploy.sh logs）"
-            die "部署失败，已回滚到上一版本。注意：数据库迁移已执行，需确认旧代码兼容新表结构"
+            die "部署失败，已回滚到上一版本。注意：如果执行过数据库迁移，需确认旧代码兼容新表结构"
         fi
         die "部署失败，且没有可回滚的版本"
     fi
 
-    step "5/5 就绪检查"
-    compose exec -T api python -m src.healthcheck --ready || warn "就绪检查未通过（数据库/缓存异常），请检查日志"
+    step "4/4 就绪检查"
+    compose exec -T api python -m src.healthcheck --ready \
+        || warn "就绪检查未通过（已启用的数据库 / Redis 连接异常），请检查日志与 .env 中的连接地址"
     compose ps
     log "部署完成：$candidate（耗时 $((SECONDS - started))s）"
 }
@@ -172,8 +173,7 @@ usage() {
     sed -n '2,16p' "$0" | sed 's/^# \{0,1\}//'
     cat <<EOF
 
-可调环境变量：COMPOSE_FILE IMAGE_NAME WAIT_TIMEOUT BACKUP_DIR BACKUP_KEEP
-             BACKUP_BEFORE_MIGRATE(1/0) MIN_FREE_GB
+可调环境变量：COMPOSE_FILE IMAGE_NAME WAIT_TIMEOUT MIN_FREE_GB COMPOSE_PROFILES
 EOF
 }
 
@@ -183,8 +183,7 @@ shift || true
 case "$cmd" in
     deploy)   deploy "$@" ;;
     rollback) rollback ;;
-    migrate)  preflight; acquire_lock; run_migrations ;;
-    backup)   preflight; backup_db ;;
+    migrate)  preflight; acquire_lock; run_migrations --force ;;
     status)   compose ps ;;
     logs)     compose logs --tail "${2:-200}" -f "${1:-api}" ;;
     restart)  preflight; acquire_lock; compose restart "${1:-api}" ;;
