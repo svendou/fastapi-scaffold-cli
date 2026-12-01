@@ -80,7 +80,7 @@ fastapi-app/
 ├── tests/                      # SQLite 临时库，无需外部服务
 ├── skills/                     # fastapi.md、python-patterns.md，由 fastapi-scaffold skills 更新
 ├── config.toml                 # 非敏感默认配置
-├── .env                        # 本地环境配置，由 new 生成，按需填写密钥
+├── .env                        # 本地环境配置，按需填写密钥
 ├── Dockerfile · compose.yml · deploy.sh
 └── AGENTS.md                   # 本文件
 ```
@@ -127,7 +127,6 @@ RequestContextMiddleware   生成/透传 X-Request-ID，访问日志，未捕获
 
 | 命令 | 用途 |
 |------|------|
-| `fastapi-scaffold new <目录>` | 创建项目（见 4.6） |
 | `fastapi-scaffold add <模块名>` | 创建无数据库模块骨架，例如 `fastapi-scaffold add amazon_threads` |
 | `fastapi-scaffold add --db <模块名>` | 创建数据库模块骨架，例如 `fastapi-scaffold add --db orders` |
 | `fastapi-scaffold remove <模块名> --dry-run` | 预览模块删除（见 4.5） |
@@ -142,7 +141,7 @@ RequestContextMiddleware   生成/透传 X-Request-ID，访问日志，未捕获
 
 ### 4.2 命令做了什么
 
-`add amazon_threads` 生成以下文件。
+`add amazon_threads` 新建 6 个文件。
 
 | 文件 | 职责 |
 |------|------|
@@ -153,9 +152,9 @@ RequestContextMiddleware   生成/透传 X-Request-ID，访问日志，未捕获
 | `src/infra/adapters/amazon_threads.py` | 外部服务适配 |
 | `tests/test_amazon_threads.py` | 接口及业务测试 |
 
-`add --db orders` 保留路由、DTO、用例和测试文件，并生成领域实体 `src/domain/entities/order.py`、ORM 模型 `src/infra/db/models/order.py` 和仓储 `src/infra/repositories/orders.py`。
+`add --db orders` 新建 7 个文件，包括路由、DTO、用例、测试、领域实体 `src/domain/entities/order.py`、ORM 模型 `src/infra/db/models/order.py` 和仓储 `src/infra/repositories/orders.py`。
 
-每个文件顶部写明职责。仅路由文件初始化 `APIRouter(prefix="/amazon_threads", tags=["amazon_thread"])`，并自动注册到 `src/api/router.py`。新增接口时在模块路由里添加 HTTP 方法和路径。
+每个文件顶部写明职责。仅路由文件初始化 `APIRouter(prefix="/amazon_threads", tags=["amazon_thread"])`。两种命令都在已有的 `src/api/router.py` 注册路由。新增接口时在模块路由里添加 HTTP 方法和路径。
 
 ### 4.3 生成之后必须做（AI 的工作）
 
@@ -165,7 +164,7 @@ RequestContextMiddleware   生成/透传 X-Request-ID，访问日志，未捕获
 
 ### 4.4 约定与限制
 
-- 注册依赖源码里的 `# [scaffold:xxx]` 锚点注释（`repositories.py`、`unit_of_work.py`、`dependencies.py`、`router.py`），**不要删除**；缺失时命令报错且**不会写入任何文件**
+- 保留总路由里的 `# [scaffold:routers]` 锚点。`add` 在写文件前会检查它。
 - 旧版本的命令名 `add-module` 已改为 `add`，不再支持旧名
 - 同名模块已存在、当前目录不是脚手架项目、锚点缺失时命令直接失败，**不会覆盖**任何已有文件；遇到时先问用户，不要手动绕过
 - 不要为了“方便”跳过分层：路由里不直接用 Session，业务层不 import infra（见第 1 节）
@@ -189,52 +188,17 @@ AI 按下面的顺序做（删除不可逆，**必须先让用户确认**）：
 - 注册内容被手动改过时，`remove` 找不到的部分会列为“将跳过”而不报错；执行后请检查这些文件
 - 只能删除 `add` 生成的模块，`health` 等骨架自带的路由不能用它删除；模块不存在时命令报错且不改动任何文件
 
-### 4.6 创建新项目（在项目目录之外执行）
-
-```bash
-fastapi-scaffold new ./order-service --title "订单服务" --port 18090
-```
-
-| 参数 | 说明 | 默认 |
-|------|------|------|
-| `<目录>` | 项目目录，目录名即项目名 | 必填 |
-| `--name` | 项目名，小写字母/数字/连字符，以字母开头 | 取目录名 |
-| `--title` | 展示名称 | 由项目名生成 |
-| `--port` | 服务端口 | 18089 |
-| `--force` | 目录非空时仍然写入（需用户明确同意） | 否 |
-| `--no-git` / `--no-lock` | 不初始化 git / 缺少内置锁文件时也不执行 `uv lock` | |
-
-会复制模板、替换项目名和端口、生成 `.env`（按需填写密钥，不要打印、不要提交）、复制内置 `uv.lock` 并执行 `git init`。
-然后 `cd` 进去执行 `uv sync`、`uv run python -m src.main` 即可启动。数据库和 Redis 默认不使用，需要时按第 5 节“数据库与 Redis”配置连接地址。
-
-### 4.7 常见报错
+### 4.6 常见报错
 
 | 报错 | 处理 |
 |------|------|
 | 无法推断单数形式 | 加 `--singular xxx` |
-| 不是 fastapi-scaffold 生成的项目 | `cd` 到项目根目录（有 `src/main.py` 和 `alembic/`）再执行 |
-| 找不到注册锚点 | 恢复被删除的 `# [scaffold:xxx]` 注释，或按 4.8 手动注册 |
+| 不是 fastapi-scaffold 生成的项目 | `cd` 到项目根目录再执行 |
+| 找不到注册锚点 | 恢复 `src/api/router.py` 中的路由注册锚点 |
 | 模块已存在，文件冲突 | 换模块名；不要覆盖 |
 | 未能运行 ruff | 先 `uv sync`，再 `uv run ruff check --fix . && uv run ruff format .` |
-| 目录非空（`new`） | 换目录，或经用户同意后加 `--force` |
 | 非交互环境请加 --yes（`remove`） | 先 `--dry-run` 给用户确认，再加 `--yes` |
 | 不是当前 alembic head（`remove --purge-migration`） | 之后有迁移依赖它，去掉 `--purge-migration`，另写删表迁移 |
-
-### 4.8 没有命令行工具时手动完成（`orders` 为例，参照 `add` 生成的文件）
-
-| 步骤 | 文件 | 内容 |
-|-----|------|------|
-| 1 | `src/domain/entities/order.py` | `@dataclass(slots=True, kw_only=True) class Order` |
-| 2 | `src/application/ports/repositories.py` | 新增 `OrderRepository` 协议，并在 `UnitOfWork` 协议加 `orders` |
-| 3 | `src/application/dto/orders.py` | `OrderCreate` / `OrderUpdate` / `OrderOut(from_attributes=True)` |
-| 4 | `src/application/use_cases/orders.py` | `OrderService(uow, ...)`，写操作后 `await uow.commit()` |
-| 5 | `src/infra/db/models/order.py` + `models/__init__.py` | `OrderModel(TimestampMixin, Base)` 并在注册表导入 |
-| 6 | `src/infra/repositories/orders.py` | `SqlOrderRepository(SqlRepository)` + `_to_entity()` |
-| 7 | `src/infra/db/unit_of_work.py` | `self.orders = SqlOrderRepository(session)` |
-| 8 | `src/api/dependencies.py` | `get_order_service` + `OrderServiceDep` |
-| 9 | `src/api/routers/orders.py` + `src/api/router.py` | 路由并 include；每个接口写 `summary` + `description`（第 6 节第 13 条） |
-| 10 | 迁移 | `uv run alembic revision --autogenerate -m "add orders"`，**人工检查**后 `upgrade head` |
-| 11 | `tests/test_orders.py` | 至少覆盖：正常流程、不存在 404、参数校验 422 |
 
 ---
 

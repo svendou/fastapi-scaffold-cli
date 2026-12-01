@@ -136,7 +136,7 @@ fastapi-scaffold new ./order-service --title "订单服务" --port 18090
 | `--name` | 项目名（小写字母/数字/连字符） | 目录名 |
 | `--title` | 展示名称 | 由项目名生成 |
 | `--port` | 服务端口 | `18089` |
-| `--force` | 目录非空时仍然写入 | 否 |
+| `--force` | 允许写入非空目录并覆盖同名文件，使用前需确认覆盖 | 否 |
 | `--no-git` / `--no-lock` | 不初始化 git / 缺少内置锁文件时也不执行 `uv lock` | |
 
 然后：
