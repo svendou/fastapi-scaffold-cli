@@ -17,7 +17,11 @@ from fastapi_scaffold_cli.module_examples import (
     NO_DB_EXAMPLES,
     render_example,
 )
-from fastapi_scaffold_cli.module_http import HTTP_FILES, dependency_block
+from fastapi_scaffold_cli.module_http import (
+    EXAMPLE_UPSTREAM_URL,
+    HTTP_FILES,
+    dependency_block,
+)
 from fastapi_scaffold_cli.module_manifest import MANIFEST, add_entry, changes_diff
 
 MODULE_PATTERN = re.compile(r"^[a-z][a-z0-9]*(_[a-z0-9]+)*$")
@@ -582,6 +586,10 @@ def add_module(
         result.notes.append(
             f"{pkg}/api/dependencies.py 注册 get_{p}_reader 和 {names.pascal}StatusDep"
         )
+        if not dry_run:
+            result.notes.append(
+                f"接入前请在 {dep_rel} 的 get_{p}_reader 中，把 {EXAMPLE_UPSTREAM_URL} 换成业务上游地址。"
+            )
     if diff:
         changes = {
             **created,

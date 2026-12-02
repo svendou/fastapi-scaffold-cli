@@ -139,7 +139,7 @@ RequestContextMiddleware   生成/透传 X-Request-ID，访问日志，未捕获
 
 ### 4.2 命令做了什么
 
-`add amazon_threads` 新建 6 个文件。
+默认模板 `--template minimal` 下，`add amazon_threads` 新建 6 个文件。
 
 | 文件 | 职责 |
 |------|------|
@@ -152,7 +152,9 @@ RequestContextMiddleware   生成/透传 X-Request-ID，访问日志，未捕获
 
 `add --db orders` 新建 8 个文件，包括路由、DTO、用例、测试、领域实体 `src/domain/entities/order.py`、ORM 模型 `src/infra/db/models/order.py`、仓储协议 `src/application/ports/repositories/orders.py` 和 SQL 仓储 `src/infra/repositories/orders.py`。
 
-每个文件顶部写明职责。DTO、领域实体和 ORM 模型文件只保留职责说明。路由、用例、端口、仓储、适配器和测试文件附带注释版参考用例，已有类的示例放在类的职责说明下面，其余示例放在文件开头。需要采用示例时，按注释装配依赖并补齐业务逻辑。两种命令都初始化模块的 `APIRouter`，并在 `src/api/router.py` 注册。
+使用 `minimal` 模板时（含 `--db`），DTO、领域实体和 ORM 模型文件只保留职责说明。路由、用例、端口、仓储、适配器和测试文件附带注释版参考用例。采用示例时，按注释装配依赖并补齐业务逻辑。
+
+使用 `--template http` 时，同样的六个文件包含可运行的状态接口、响应 DTO、端口、用例、适配器和测试。CLI 自动在 `src/api/dependencies.py` 装配适配器。两种模板都会在 `src/api/router.py` 注册模块路由。
 
 `--db` 按模块名建立仓储协议文件，`OrderRepository` 起初只有职责说明，按用例需要补充方法签名。新项目在 `src/application/ports/repositories/_unit_of_work.py` 注册 `UnitOfWork.orders`，包入口负责导出 `UnitOfWork`。数据库层在 `src/infra/db/unit_of_work.py` 用当前会话创建 `SqlOrderRepository`。用例通过 `uow.orders` 调用仓储方法。
 
@@ -168,7 +170,7 @@ RequestContextMiddleware   生成/透传 X-Request-ID，访问日志，未捕获
 2. 为新增接口补齐 OpenAPI 文档（见下方约定）。
 3. 数据库模块按业务实现领域实体、ORM 模型和仓储方法，同时补齐仓储协议的方法签名。只读查询直接调用仓储，写操作由用例决定何时 `await uow.commit()`。定义并注册 ORM 模型后，再按第 9 节生成并检查迁移。
 
-无数据库模块接入 HTTP 服务时，在 `src/api/dependencies.py` 中装配依赖。例如 `add orders` 的适配器注释中提供了以下装配方式。客户端连接池由应用生命周期管理。
+以下手工装配示例适用于 `--template minimal` 生成的无数据库模块。为 `add orders` 接入 HTTP 服务时，在 `src/api/dependencies.py` 注入应用生命周期管理的共享客户端。
 
 ```python
 from src.application.ports.orders import OrderStatusReader

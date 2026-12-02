@@ -2,6 +2,8 @@
 
 from textwrap import dedent
 
+EXAMPLE_UPSTREAM_URL = "https://example.com/"
+
 HTTP_FILES = {
     "{pkg}/application/dto/{p}.py": """
         from pydantic import BaseModel, Field
@@ -48,7 +50,7 @@ HTTP_FILES = {
         from fastapi import APIRouter
 
         from {pkg}.api.dependencies import {name}StatusDep
-        from {pkg}.api.responses import ApiResponse
+        from {pkg}.api.responses import ApiResponse, ErrorResponse
         from {pkg}.application.dto.{p} import {name}Status
         from {pkg}.application.use_cases.{p} import read_{p}_status
 
@@ -56,7 +58,12 @@ HTTP_FILES = {
         router = APIRouter(prefix={prefix}, tags=[{tag}])
 
 
-        @router.get("/status", summary="查询服务状态", description="查询上游服务的可用状态。上游请求失败时返回 502。")
+        @router.get(
+            "/status",
+            summary="查询服务状态",
+            description="查询上游服务的可用状态。上游请求失败时返回 502。",
+            responses={{502: {{"model": ErrorResponse, "description": "上游服务请求失败"}}}},
+        )
         async def get_status(reader: {name}StatusDep) -> ApiResponse[{name}Status]:
             return ApiResponse(data=await read_{p}_status(reader))
     """,
@@ -81,6 +88,12 @@ HTTP_FILES = {
             assert response.json()["code"] == code
             if expected == 200:
                 assert response.json()["data"]["available"] is True
+
+
+        def test_{p}_openapi_error_response(app: FastAPI) -> None:
+            operation = app.openapi()["paths"]["/api/v1{route}/status"]["get"]
+            schema = operation["responses"]["502"]["content"]["application/json"]["schema"]
+            assert schema["$ref"] == "#/components/schemas/ErrorResponse"
     """,
 }
 
@@ -89,7 +102,7 @@ def dependency_block(module: str, name: str) -> str:
     return dedent(f"""
         # [scaffold:dependency:{module}]
         async def get_{module}_reader(client: HttpClientDep) -> {name}Reader:
-            return Http{name}Reader(client, "https://example.com/")
+            return Http{name}Reader(client, "{EXAMPLE_UPSTREAM_URL}")
 
 
         {name}StatusDep = Annotated[{name}Reader, Depends(get_{module}_reader)]

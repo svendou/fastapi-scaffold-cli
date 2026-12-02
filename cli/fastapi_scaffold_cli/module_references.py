@@ -37,7 +37,7 @@ def project_files(project: Path) -> Iterator[Path]:
 
 def possible_references(
     project: Path, module: str, deleted: list[str], edited: dict[str, str]
-) -> Iterator[str]:
+) -> Iterator[tuple[bool, str]]:
     terms = {module}
     for rel in deleted:
         terms.update(
@@ -86,4 +86,5 @@ def possible_references(
             ):
                 continue
             if match := pattern.search(line):
-                yield f"{rel}:{number}  {match.group()}"
+                is_markdown = path.suffix.lower() in {".md", ".markdown", ".mdown"}
+                yield is_markdown, f"{rel}:{number}  {match.group()}"

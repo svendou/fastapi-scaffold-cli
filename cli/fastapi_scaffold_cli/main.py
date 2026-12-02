@@ -413,12 +413,19 @@ def _run_remove(args: argparse.Namespace) -> int:
         for warning in warnings:
             print(f"    ! {warning}")
     edited = {rel: file.text for rel, file in plan.edits.items()}
-    possible = list(
-        possible_references(plan.project, names.plural, plan.delete, edited)
-    )
-    if possible:
-        print("  可能引用（文本匹配，请人工检查）：")
-        for ref in possible:
+    matches = []
+    markdown = []
+    for is_markdown, ref in possible_references(
+        plan.project, names.plural, plan.delete, edited
+    ):
+        (markdown if is_markdown else matches).append(ref)
+    for heading, refs in (
+        ("可能引用（源码、配置及其他文本）", matches),
+        ("Markdown 文档匹配（含命令示例）", markdown),
+    ):
+        if refs:
+            print(f"  {heading}：")
+        for ref in refs:
             print(f"    ? {ref}")
     if plan.manifest is not None:
         print(f"  更新模块清单 {MANIFEST}")

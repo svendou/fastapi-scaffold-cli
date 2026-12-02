@@ -96,6 +96,10 @@ def test_http_preview_manifest_and_reference_scan(
     assert "+++ b/.scaffold/modules.toml" in preview
     assert _snapshot(project) == before
     assert main(args) == 0
+    assert (
+        "src/api/dependencies.py 的 get_topic_pulses_reader 中，把 https://example.com/"
+        in capsys.readouterr().out
+    )
     manifest = project / ".scaffold/modules.toml"
     record = tomllib.loads(manifest.read_text(encoding="utf-8"))["modules"][
         "topic_pulses"
@@ -108,7 +112,11 @@ def test_http_preview_manifest_and_reference_scan(
     remove = ["remove", "topic_pulses", "--path", str(project), "--no-format"]
     assert main([*remove, "--diff"]) == 0
     preview = capsys.readouterr().out
-    assert "plugins.toml:1" in preview
+    assert (
+        preview.index("plugins.toml:1")
+        < preview.index("Markdown 文档匹配")
+        < preview.index("AGENTS.md:")
+    )
     assert "-async def get_topic_pulses_reader" in preview
     assert _snapshot(project) == before_remove
     assert main([*remove, "--yes"]) == 0
