@@ -633,7 +633,21 @@ def add_module(
         }
         if old_ports_path:
             changes[old_ports_path] = None
-        result.diff = changes_diff(project, changes, diff_file)
+        selected = (
+            Path(diff_file.replace("\\", "/")).as_posix()
+            if diff_file is not None
+            else None
+        )
+        if (
+            template == "http"
+            and selected == settings_rel
+            and settings_rel not in edits
+        ):
+            result.notes.append(
+                f"{settings_rel} 的共享配置 HTTPSettings.upstreams 已存在，无差异。"
+            )
+        else:
+            result.diff = changes_diff(project, changes, diff_file)
     if old_ports_path:
         new_ports_path = f"{old_ports_path.removesuffix('.py')}/__init__.py"
         result.notes.append(

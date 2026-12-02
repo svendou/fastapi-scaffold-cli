@@ -59,7 +59,7 @@ HTTP_FILES = {
         @router.get(
             "/status",
             summary="查询服务状态",
-            description="查询上游服务的可用状态。上游请求失败时返回 502。",
+            description="查询上游服务的可用状态。上游请求失败时返回 502；缺少上游地址时返回 503（FEATURE_DISABLED）。",
             responses={{
                 502: {{"model": ErrorResponse, "description": "上游服务请求失败"}},
                 503: {{"model": ErrorResponse, "description": "未配置模块上游地址"}},
@@ -109,9 +109,10 @@ HTTP_FILES = {
                 assert response.json()["data"]["available"] is True
 
 
-        def test_{p}_openapi_error_response(app: FastAPI) -> None:
+        @pytest.mark.parametrize("status_code", ["502", "503"])
+        def test_{p}_openapi_error_response(app: FastAPI, status_code: str) -> None:
             operation = app.openapi()["paths"]["/api/v1{route}/status"]["get"]
-            schema = operation["responses"]["502"]["content"]["application/json"]["schema"]
+            schema = operation["responses"][status_code]["content"]["application/json"]["schema"]
             assert schema["$ref"] == "#/components/schemas/ErrorResponse"
     """,
 }

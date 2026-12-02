@@ -130,6 +130,7 @@ RequestContextMiddleware   生成/透传 X-Request-ID，访问日志，未捕获
 | `fastapi-scaffold remove topic_pulses --diff` | 逐行查看将删除的代码、撤销的注册和模块清单差异，仅预览 |
 | `fastapi-scaffold add topic_pulses --template http --diff --file src/api/dependencies.py` | 只显示指定文件的代码差异。`remove` 同样支持 `--file`，路径相对于项目根目录 |
 | `fastapi-scaffold remove topic_pulses --diff --file src/config/settings.py` | 检查删除 HTTP 模块时共享配置的处理方式。预览显示该文件保留，并列出需人工核对的模块配置键 |
+| `fastapi-scaffold add topic_pulses --template http --file src/config/settings.py` | 预览首次接入所需的共享配置改动。字段已存在时显示「无差异」，退出码为 0 |
 
 完整参数和示例见 `fastapi-scaffold <命令> --help`。
 

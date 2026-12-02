@@ -94,6 +94,9 @@ def test_http_preview_manifest_and_reference_scan(
     assert "+++ b/src/api/dependencies.py" in preview
     assert "+async def get_topic_pulses_reader" in preview
     assert "+++ b/.scaffold/modules.toml" in preview
+    assert main([*args, "--file", r"src\config\settings.py"]) == 0
+    assert "HTTPSettings.upstreams 已存在，无差异" in capsys.readouterr().out
+    assert main([*args, "--file", "src/config/misspelled.py"]) == 1
     assert _snapshot(project) == before
     assert main(args) == 0
     assert "HTTP__UPSTREAMS__TOPIC_PULSES" in capsys.readouterr().out
