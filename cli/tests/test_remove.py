@@ -46,6 +46,7 @@ def test_cli_add_and_remove_no_db(
     assert (router.read_bytes(), dependencies.read_bytes()) == before
 
     assert main(["add", *args]) == 0
+    assert "HttpClientDep" in capsys.readouterr().out
     assert db_file.read_bytes() == db_before
     assert not list((project / "alembic/versions").glob("*.py"))
     assert dependencies.read_bytes() == before[1]
@@ -70,6 +71,46 @@ def _snapshot(root: Path) -> dict[str, str]:
         for p in root.rglob("*")
         if p.is_file()
     }
+
+
+def test_remove_warns_about_surviving_imports(
+    project: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    add_module(
+        project, build_names("pinterest_trends", None, None), db=False, fmt=False
+    )
+    references = (
+        "from ..application.ports.pinterest_trends import Reader\n"
+        "from src.infra.adapters import pinterest_trends as adapter\n"
+        "import src.infra.adapters.pinterest_trends as other\n"
+        "# from src.application.ports import pinterest_trends\n"
+    )
+    custom = project / "src/api/custom.py"
+    custom.write_text(references, encoding="utf-8")
+    router = project / "src/api/router.py"
+    original = (
+        router.read_text(encoding="utf-8")
+        + "from .routers import pinterest_trends as extra\n"
+    )
+    router.write_text(original, encoding="utf-8")
+    args = ["remove", "pinterest_trends", "--path", str(project), "--no-format"]
+    before = _snapshot(project)
+    for mode in ("--dry-run", "--yes"):
+        assert main([*args, mode]) == 0
+        warnings = [
+            line.strip()
+            for line in capsys.readouterr().out.splitlines()
+            if "    ! " in line
+        ]
+        assert warnings == [
+            "! src/api/custom.py:1  src.application.ports.pinterest_trends",
+            "! src/api/custom.py:2  src.infra.adapters.pinterest_trends",
+            "! src/api/custom.py:3  src.infra.adapters.pinterest_trends",
+            f"! src/api/router.py:{len(original.splitlines())}  src.api.routers.pinterest_trends",
+        ]
+        if mode == "--dry-run":
+            assert _snapshot(project) == before
+    assert custom.read_text(encoding="utf-8") == references
 
 
 def _remove(project: Path, plural: str, **kw) -> list[str]:

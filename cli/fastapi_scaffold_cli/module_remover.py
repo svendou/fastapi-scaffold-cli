@@ -9,10 +9,14 @@
 """
 
 import ast
+import os
 import re
 import shutil
 import subprocess
+from collections import Counter
+from collections.abc import Iterator
 from dataclasses import dataclass, field
+from importlib.util import resolve_name
 from pathlib import Path
 
 from fastapi_scaffold_cli.generator import GenerateError
@@ -243,6 +247,65 @@ class RemovalPlan:
     purge_migration: bool = False
     uncommitted: list[str] = field(default_factory=list)
     notes: list[str] = field(default_factory=list)
+
+
+def _target_imports(
+    source: str | bytes, rel: str, targets: set[str]
+) -> Iterator[tuple[int, str, str]]:
+    """Yield the original line, deleted module and imported name for static imports."""
+    package = ".".join(Path(rel).parent.parts)
+    for node in ast.walk(ast.parse(source, filename=rel)):
+        if isinstance(node, ast.Import):
+            for alias in node.names:
+                if alias.name in targets:
+                    yield alias.lineno, alias.name, alias.asname or alias.name
+        elif isinstance(node, ast.ImportFrom):
+            try:
+                base = resolve_name("." * node.level + (node.module or ""), package)
+            except ImportError:
+                continue  # Relative import outside the project package.
+            for alias in node.names:
+                module = base if base in targets else f"{base}.{alias.name}"
+                if module in targets:
+                    yield alias.lineno, module, alias.asname or alias.name
+
+
+def removal_import_warnings(plan: RemovalPlan) -> Iterator[str]:
+    """Report surviving imports using line numbers from the current working tree."""
+    targets = {".".join(Path(rel).with_suffix("").parts) for rel in plan.delete}
+    if not targets:
+        return
+    excluded = {"__pycache__", "venv", "node_modules", "build", "dist", "site-packages"}
+    for root, dirs, files in os.walk(plan.project):
+        dirs[:] = sorted(d for d in dirs if not d.startswith(".") and d not in excluded)
+        for filename in sorted(files):
+            path = Path(root) / filename
+            rel = path.relative_to(plan.project).as_posix()
+            if path.suffix != ".py" or rel in plan.delete or path.is_symlink():
+                continue
+            try:
+                imports = sorted(_target_imports(path.read_bytes(), rel, targets))
+                if imports and rel in plan.edits:
+                    # Registration removal consumes the first matching import. Match
+                    # surviving occurrences from the end to retain their source lines.
+                    remaining = Counter(
+                        (module, name)
+                        for _, module, name in _target_imports(
+                            plan.edits[rel].text, rel, targets
+                        )
+                    )
+                    kept = []
+                    for line, module, name in reversed(imports):
+                        if remaining[module, name]:
+                            kept.append((line, module, name))
+                            remaining[module, name] -= 1
+                    imports = kept
+                for line, module in sorted(
+                    {(line, module) for line, module, _ in imports}
+                ):
+                    yield f"{rel}:{line}  {module}"
+            except (OSError, SyntaxError, UnicodeError) as exc:
+                yield f"{rel}（无法检查导入：{exc}）"
 
 
 def plan_removal(

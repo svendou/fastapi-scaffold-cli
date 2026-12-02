@@ -159,6 +159,22 @@ RequestContextMiddleware   生成/透传 X-Request-ID，访问日志，未捕获
 2. 为新增接口补齐 OpenAPI 文档（见下方约定）。
 3. 数据库模块按业务实现领域实体、ORM 模型和仓储方法，同时补齐仓储协议的方法签名。只读查询直接调用仓储，写操作由用例决定何时 `await uow.commit()`。定义并注册 ORM 模型后，再按第 9 节生成并检查迁移。
 
+无数据库模块接入 HTTP 服务时，在 `src/api/dependencies.py` 中装配依赖。例如 `add orders` 的适配器注释中提供了以下装配方式。客户端连接池由应用生命周期管理。
+
+```python
+from src.application.ports.orders import OrderStatusReader
+from src.infra.adapters.orders import HttpOrderStatusReader
+
+
+async def get_order_status_reader(client: HttpClientDep) -> OrderStatusReader:
+    return HttpOrderStatusReader(client, "https://example.com/")  # 换成业务配置的地址
+
+
+OrderStatusDep = Annotated[OrderStatusReader, Depends(get_order_status_reader)]
+```
+
+实现示例中的端口和适配器后，在路由参数中注入 `reader: OrderStatusDep`，再把它传给用例。
+
 **项目的 OpenAPI 约定**
 
 - 在路由装饰器上分别写 `summary` 和 `description`。简述接口用途，并在描述中说明数据范围、相关业务规则和错误码。
@@ -178,7 +194,7 @@ RequestContextMiddleware   生成/透传 X-Request-ID，访问日志，未捕获
 AI 按下面的顺序做（删除不可逆，**必须先让用户确认**）：
 
 1. 先预览：`fastapi-scaffold remove orders --dry-run`，把输出里“将删除文件 / 将撤销注册 / 没找到”的列表给用户看。
-   标着“未提交到 git，删除后无法找回”的文件要特别提醒。
+   预览还会列出撤销注册后仍导入待删模块的 Python 文件和当前行号。逐项检查并手动处理这些导入。动态导入需自行检查。标着“未提交到 git，删除后无法找回”的文件要特别提醒。
 2. 用户同意后执行：`fastapi-scaffold remove orders --yes`（AI 的终端是非交互环境，不加 `--yes` 会直接报错，不会删除任何东西）。
 3. 按第 9 节处理业务自行添加的迁移，再运行 `uv run ruff check . && uv run pytest`。
 

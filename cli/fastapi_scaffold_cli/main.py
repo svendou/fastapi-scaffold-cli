@@ -341,12 +341,22 @@ def _run_add(args: argparse.Namespace) -> int:
                 f"用例可通过 uow.{names.plural} 调用仓储。按业务补充仓储实现和协议方法。"
             )
             print("定义并注册 ORM 模型后，再生成 Alembic 迁移。")
+        else:
+            print(
+                "接入 HTTP 服务时，在 api/dependencies.py 的依赖函数中注入 HttpClientDep，"
+                "用共享客户端构造适配器，以端口类型返回，再用 Depends 注入路由。"
+            )
+            print(f"装配示例见 infra/adapters/{names.plural}.py 的注释。")
     return 0
 
 
 def _run_remove(args: argparse.Namespace) -> int:
     from fastapi_scaffold_cli.generator import GenerateError
-    from fastapi_scaffold_cli.module_remover import apply_removal, plan_removal
+    from fastapi_scaffold_cli.module_remover import (
+        apply_removal,
+        plan_removal,
+        removal_import_warnings,
+    )
 
     plan = plan_removal(
         args.path.resolve(),
@@ -367,6 +377,11 @@ def _run_remove(args: argparse.Namespace) -> int:
         print("  没找到、将跳过（可能已手动修改过）：")
         for item in plan.not_found:
             print(f"    ? {item}")
+    warnings = list(removal_import_warnings(plan))
+    if warnings:
+        print("  请手动检查以下 Python 导入（行号对应删除前的文件）：")
+        for warning in warnings:
+            print(f"    ! {warning}")
     if plan.migration and not plan.purge_migration:
         print(f"  保留迁移：{plan.migration}（删除后需另写删表迁移，见执行后的提示）")
 
