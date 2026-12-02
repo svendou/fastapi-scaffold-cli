@@ -78,6 +78,54 @@ def test_build_names_validation() -> None:
 
 
 @pytest.mark.parametrize("db", [False, True])
+def test_cli_custom_route_prefix(
+    project: Path, capsys: pytest.CaptureFixture[str], db: bool
+) -> None:
+    before = _snapshot(project)
+    args = ["add", "topic_pulses", "--path", str(project), "--no-format"]
+    if db:
+        args.append("--db")
+    assert main([*args, "--dry-run"]) == 0
+    assert "/api/v1/topic_pulses" in capsys.readouterr().out
+    args.extend(["--route-prefix", "/topics/pulses"])
+    assert main([*args, "--dry-run"]) == 0
+    assert "/api/v1/topics/pulses" in capsys.readouterr().out
+    assert _snapshot(project) == before
+    assert main(args) == 0
+    assert "/api/v1/topics/pulses" in capsys.readouterr().out
+    assert 'prefix="/topics/pulses"' in _text(
+        project, "src/api/routers/topic_pulses.py"
+    )
+    if db:
+        assert "/api/v1/topics/pulses/count" in _text(
+            project, "tests/test_topic_pulses.py"
+        )
+    assert (
+        main(["remove", "topic_pulses", "--path", str(project), "--yes", "--no-format"])
+        == 0
+    )
+    assert _snapshot(project) == before
+
+
+def test_invalid_prefix_fails_before_writing(project: Path) -> None:
+    before = _snapshot(project)
+    names = build_names("orders", None, None)
+    for prefix in (
+        "",
+        "orders",
+        "/",
+        "/orders/",
+        "//orders",
+        "/../orders",
+        "/orders?q",
+        "/{id}",
+    ):
+        with pytest.raises(GenerateError, match="--route-prefix"):
+            add_module(project, names, route_prefix=prefix)
+    assert _snapshot(project) == before
+
+
+@pytest.mark.parametrize("db", [False, True])
 def test_add_module_creates_and_registers(project: Path, db: bool) -> None:
     before = _snapshot(project)
     names = build_names("amazon_threads", None, None, db=db)

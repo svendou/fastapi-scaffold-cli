@@ -121,6 +121,7 @@ RequestContextMiddleware   生成/透传 X-Request-ID，访问日志，未捕获
 | 命令 | 用途 |
 |------|------|
 | `fastapi-scaffold add <模块名>` | 创建无数据库模块骨架，例如 `fastapi-scaffold add amazon_threads` |
+| `fastapi-scaffold add pinterest_trends --route-prefix /pinterest/trends` | 自定义模块的静态路径，默认总路由下为 `/api/v1/pinterest/trends`。可加 `--dry-run` 预览，删除时使用模块名 `pinterest_trends` |
 | `fastapi-scaffold add --db <模块名>` | 创建数据库模块骨架并接入仓储，例如 `fastapi-scaffold add --db orders` |
 | `fastapi-scaffold remove <模块名> --dry-run` | 预览模块删除（见 4.5） |
 

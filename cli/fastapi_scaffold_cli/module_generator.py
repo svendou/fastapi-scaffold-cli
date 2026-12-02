@@ -314,6 +314,7 @@ def find_alembic_head(versions_dir: Path) -> str | None:
 
 @dataclass(slots=True)
 class ModuleResult:
+    route_prefix: str
     created: list[str] = field(default_factory=list)
     modified: list[str] = field(default_factory=list)
     notes: list[str] = field(default_factory=list)
@@ -444,11 +445,21 @@ def add_module(
     names: ModuleNames,
     *,
     db: bool = True,
+    route_prefix: str | None = None,
     dry_run: bool = False,
     fmt: bool = True,
 ) -> ModuleResult:
     pkg = detect_package(project)
     p, s = names.plural, names.singular
+    prefix = f"/{p}" if route_prefix is None else route_prefix
+    if not re.fullmatch(r"(?:/[\w.~\-]+)+", prefix) or any(
+        segment in {".", ".."} for segment in prefix.split("/")
+    ):
+        raise GenerateError(
+            "--route-prefix 需要以 / 开头的静态路径，如 /pinterest/trends。"
+            "路径段可含字母、数字、下划线、连字符、点和波浪号，"
+            "不能包含空段、独立的 . 或 ..，或以 / 结尾。"
+        )
     files = COMMON_FILES | (DB_FILES if db else NO_DB_FILES)
     examples = DB_EXAMPLES if db else NO_DB_EXAMPLES
     classes = {}
@@ -477,6 +488,7 @@ def add_module(
                 p,
                 s,
                 names.pascal,
+                route_prefix=prefix,
                 indent="    " if pattern in classes else "",
             )
 
@@ -486,7 +498,7 @@ def add_module(
     created[module_router] += (
         "\nfrom fastapi import APIRouter\n\n"
         f"# [scaffold:module:{module_kind}:{s}]\n"
-        f'router = APIRouter(prefix="/{p}", tags=[{tag}])\n'
+        f'router = APIRouter(prefix="{prefix}", tags=[{tag}])\n'
     )
     conflicts = [
         rel
@@ -511,7 +523,9 @@ def add_module(
     if db:
         repository_edits, old_ports_path = _register_repository(project, pkg, names)
         edits.update(repository_edits)
-    result = ModuleResult(created=sorted(created), modified=sorted(edits))
+    result = ModuleResult(
+        route_prefix=prefix, created=sorted(created), modified=sorted(edits)
+    )
     if old_ports_path:
         new_ports_path = f"{old_ports_path.removesuffix('.py')}/__init__.py"
         result.notes.append(

@@ -177,6 +177,7 @@ REDIS__URL=redis://:password@host:6379/0
 
 ```bash
 fastapi-scaffold add amazon_trends                  # 无数据库模块骨架
+fastapi-scaffold add pinterest_trends --route-prefix /pinterest/trends --dry-run  # 预览 /api/v1/pinterest/trends
 fastapi-scaffold add --db orders --label 订单        # 数据库模块骨架
 fastapi-scaffold add amazon_trends --dry-run         # 预览生成和注册
 ```

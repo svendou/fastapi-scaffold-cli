@@ -46,7 +46,7 @@ DB_EXAMPLES = {
                 session.add({name}Model())
                 await session.commit()
 
-            response = await client.get("/api/v1/{p}/count")
+            response = await client.get("/api/v1{route_prefix}/count")
             assert response.status_code == 200
             assert response.json()["code"] == "OK"
             assert response.json()["data"] == 1
@@ -126,13 +126,16 @@ def render_example(
     singular: str,
     class_name: str,
     *,
+    route_prefix: str,
     indent: str = "",
 ) -> str:
     """生成一段注释，保留用于复制示例的 Python 缩进。"""
     heading, *code = (
         dedent(template)
         .strip()
-        .format(pkg=pkg, p=plural, s=singular, name=class_name)
+        .format(
+            pkg=pkg, p=plural, s=singular, name=class_name, route_prefix=route_prefix
+        )
         .splitlines()
     )
     lines = [f"{indent}# 示例：{heading}"]

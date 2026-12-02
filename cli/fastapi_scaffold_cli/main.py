@@ -136,7 +136,13 @@ def build_parser() -> tuple[
     add.add_argument(
         "name",
         help="模块名，用小写字母、数字和下划线，如 amazon_trends、orders。"
-        "它决定接口路径，使用 --db 时也作为表名",
+        "默认用作模块路由前缀，使用 --db 时也作为表名",
+    )
+    add.add_argument(
+        "--route-prefix",
+        metavar="路径",
+        help="模块的静态路由前缀，如 /pinterest/trends，默认 /<模块名>。"
+        "脚手架总路由会在其前面加上 /api/v1",
     )
     add.add_argument(
         "--db",
@@ -318,6 +324,7 @@ def _run_add(args: argparse.Namespace) -> int:
         args.path.resolve(),
         names,
         db=args.db,
+        route_prefix=args.route_prefix,
         dry_run=args.dry_run,
         fmt=not args.no_format,
     )
@@ -334,8 +341,9 @@ def _run_add(args: argparse.Namespace) -> int:
         print(f"    ~ {rel}")
     for note in result.notes:
         print(f"  - {note}")
+    print(f"\n路由前缀（按默认总路由）：/api/v1{result.route_prefix}")
     if not args.dry_run:
-        print(f"\n路由前缀：/api/v1/{names.plural}，在模块路由文件中添加实际接口。")
+        print("在模块路由文件中添加实际接口。")
         if args.db:
             print(
                 f"用例可通过 uow.{names.plural} 调用仓储。按业务补充仓储实现和协议方法。"
