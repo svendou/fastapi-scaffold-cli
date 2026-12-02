@@ -120,10 +120,14 @@ RequestContextMiddleware   生成/透传 X-Request-ID，访问日志，未捕获
 
 | 命令 | 用途 |
 |------|------|
-| `fastapi-scaffold add <模块名>` | 创建无数据库模块骨架，例如 `fastapi-scaffold add amazon_threads` |
+| `fastapi-scaffold add <模块名>` | 默认使用 `--template minimal`，创建无数据库模块骨架。例如 `fastapi-scaffold add topic_pulses` |
+| `fastapi-scaffold add topic_pulses --template http` | 创建可运行的 `GET /api/v1/topic_pulses/status`，自动注册 HTTP 客户端依赖，并生成覆盖成功响应和上游失败的 `MockTransport` 测试。该模板用于无数据库模块 |
 | `fastapi-scaffold add pinterest_trends --route-prefix /pinterest/trends` | 自定义模块的静态路径，默认总路由下为 `/api/v1/pinterest/trends`。可加 `--dry-run` 预览，删除时使用模块名 `pinterest_trends` |
 | `fastapi-scaffold add --db <模块名>` | 创建数据库模块骨架并接入仓储，例如 `fastapi-scaffold add --db orders` |
-| `fastapi-scaffold remove <模块名> --dry-run` | 预览模块删除（见 4.5） |
+| `fastapi-scaffold add topic_pulses --template http --dry-run` | 预览将生成的文件、依赖注册、模块清单变更和路由前缀，不写入项目 |
+| `fastapi-scaffold add topic_pulses --template http --diff` | 逐行查看格式化前的模块代码、依赖注册和清单差异。`--diff` 自带只读预览，无需再加 `--dry-run` |
+| `fastapi-scaffold remove <模块名> --dry-run` | 预览待删除文件、将撤销的注册、清单变更，以及需要人工检查的引用（见 4.5） |
+| `fastapi-scaffold remove topic_pulses --diff` | 逐行查看将删除的代码、撤销的注册和模块清单差异，仅预览 |
 
 完整参数和示例见 `fastapi-scaffold <命令> --help`。
 
