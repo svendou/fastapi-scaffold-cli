@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import Literal, Self, TypeGuard
 
 from pydantic import BaseModel, Field, model_validator
+from pydantic.networks import HttpUrl
 from pydantic.types import SecretStr
 from pydantic_settings import (
     BaseSettings,
@@ -61,6 +62,7 @@ class LoggingSettings(BaseModel):
 
 
 class HTTPSettings(BaseModel):
+    upstreams: dict[str, HttpUrl] = Field(default_factory=dict)
     timeout_seconds: float = 30
     max_connections: int = 100
     max_keepalive_connections: int = 20

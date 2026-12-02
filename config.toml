@@ -30,6 +30,8 @@ json_format = false               # 生产接入日志平台时设为 true
 # file_path = "logs/app.log"     # 容器内保持不写文件，只输出 stdout
 
 [http]
+# 按模块配置上游地址，在 [http.upstreams] 下设置 模块名 = "业务 URL"，
+# 或在 .env 中设置 HTTP__UPSTREAMS__模块名。
 timeout_seconds = 30
 max_connections = 100
 max_keepalive_connections = 20

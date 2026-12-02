@@ -226,6 +226,11 @@ def build_parser() -> tuple[
         help="删除后不调用 ruff 整理被修改文件的格式",
     )
 
+    for module_command in (add, remove):
+        module_command.add_argument(
+            "--file", metavar="相对路径", help="只预览该文件的 diff，隐含 --diff"
+        )
+
     update = command("update", "把 fastapi-scaffold 更新到最新版本")
     update.add_argument(
         "--check", action="store_true", help="只检查是否有新版本，不下载"
@@ -330,6 +335,7 @@ def _run_add(args: argparse.Namespace) -> int:
     from fastapi_scaffold_cli.module_generator import add_module, build_names
 
     names = build_names(args.name, args.singular, args.label, db=args.db)
+    args.diff = args.diff or args.file is not None
     args.dry_run = args.dry_run or args.diff
     result = add_module(
         args.path.resolve(),
@@ -338,6 +344,7 @@ def _run_add(args: argparse.Namespace) -> int:
         route_prefix=args.route_prefix,
         template=args.template,
         diff=args.diff,
+        diff_file=args.file,
         dry_run=args.dry_run,
         fmt=not args.no_format,
     )
@@ -413,27 +420,24 @@ def _run_remove(args: argparse.Namespace) -> int:
         for warning in warnings:
             print(f"    ! {warning}")
     edited = {rel: file.text for rel, file in plan.edits.items()}
-    matches = []
-    markdown = []
-    for is_markdown, ref in possible_references(
+    groups = {"源码": [], "配置": [], "其他文本": [], "Markdown 文档匹配": []}
+    for category, ref in possible_references(
         plan.project, names.plural, plan.delete, edited
     ):
-        (markdown if is_markdown else matches).append(ref)
-    for heading, refs in (
-        ("可能引用（源码、配置及其他文本）", matches),
-        ("Markdown 文档匹配（含命令示例）", markdown),
-    ):
+        groups[category].append(ref)
+    for heading, refs in groups.items():
         if refs:
-            print(f"  {heading}：")
+            print(f"  可能引用（{heading}）：")
         for ref in refs:
             print(f"    ? {ref}")
     if plan.manifest is not None:
         print(f"  更新模块清单 {MANIFEST}")
+    args.diff = args.diff or args.file is not None
     if args.diff:
         changes = {**dict.fromkeys(plan.delete), **edited}
         if plan.manifest is not None:
             changes[MANIFEST] = plan.manifest or None
-        print(changes_diff(plan.project, changes), end="")
+        print(changes_diff(plan.project, changes, args.file), end="")
     if plan.migration and not plan.purge_migration:
         print(f"  保留迁移：{plan.migration}（删除后需另写删表迁移，见执行后的提示）")
 

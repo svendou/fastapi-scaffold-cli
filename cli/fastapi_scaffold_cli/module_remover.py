@@ -9,6 +9,7 @@
 """
 
 import ast
+import errno
 import os
 import re
 import shutil
@@ -464,7 +465,10 @@ def plan_removal(
             except SyntaxError:
                 return ""
 
-        pristine = generated and wiring_code(generated.group()) == wiring_code(original)
+        pristine = generated and wiring_code(generated.group()) in (
+            wiring_code(original),
+            wiring_code(dependency_block(p, pascal, legacy=True)),
+        )
         if not pristine:
             plan.not_found.append(
                 f"{dependency_path}: {pascal}StatusDep 已修改或缺少模块锚点，请手动清理"
@@ -594,7 +598,13 @@ def apply_removal(plan: RemovalPlan, *, fmt: bool = True) -> list[str]:
     if plan.manifest:
         _write(plan.project / MANIFEST, _TextFile(plan.manifest, "\n"))
     elif plan.manifest == "":
-        (plan.project / MANIFEST).unlink()
+        manifest = plan.project / MANIFEST
+        manifest.unlink()
+        try:
+            manifest.parent.rmdir()
+        except OSError as exc:
+            if exc.errno not in {errno.ENOTEMPTY, errno.EEXIST}:
+                raise
 
     notes: list[str] = []
     if fmt and plan.edits:

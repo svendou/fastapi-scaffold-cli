@@ -128,6 +128,7 @@ RequestContextMiddleware   生成/透传 X-Request-ID，访问日志，未捕获
 | `fastapi-scaffold add topic_pulses --template http --diff` | 逐行查看格式化前的模块代码、依赖注册和清单差异。`--diff` 自带只读预览，无需再加 `--dry-run` |
 | `fastapi-scaffold remove <模块名> --dry-run` | 预览待删除文件、将撤销的注册、清单变更，以及需要人工检查的引用（见 4.5） |
 | `fastapi-scaffold remove topic_pulses --diff` | 逐行查看将删除的代码、撤销的注册和模块清单差异，仅预览 |
+| `fastapi-scaffold add topic_pulses --template http --diff --file src/api/dependencies.py` | 只显示指定文件的代码差异。`remove` 同样支持 `--file`，路径相对于项目根目录 |
 
 完整参数和示例见 `fastapi-scaffold <命令> --help`。
 
@@ -162,7 +163,7 @@ RequestContextMiddleware   生成/透传 X-Request-ID，访问日志，未捕获
 
 ### 4.3 生成之后必须做（AI 的工作）
 
-需要可运行的外部 HTTP 服务示例时，使用 `fastapi-scaffold add topic_pulses --template http --route-prefix /topics/pulses`。它生成状态 DTO、端口、适配器、用例和 `GET /api/v1/topics/pulses/status`，在 `api/dependencies.py` 装配共享客户端。将依赖函数中的示例上游地址换成业务地址。运行 `uv run pytest tests/test_topic_pulses.py` 可用 MockTransport 验证成功响应和上游错误。
+使用 `fastapi-scaffold add topic_pulses --template http --route-prefix /topics/pulses` 生成 `GET /api/v1/topics/pulses/status`。在 `config.toml` 的 `[http.upstreams]` 表中设置 `topic_pulses` 为业务 URL，或在 `.env` 设置 `HTTP__UPSTREAMS__TOPIC_PULSES`。缺少该模块的地址时接口返回 503 `FEATURE_DISABLED`。运行 `uv run pytest tests/test_topic_pulses.py` 可验证请求地址、上游错误和缺配置时的行为。
 
 `add` 和 `remove` 均支持 `--diff`，该选项只预览格式化前的代码、注册和清单差异。新增模块在 `.scaffold/modules.toml` 记录模板类型、版本、模块文件和路由前缀。删除时结合清单与注册锚点检查。没有清单记录的旧模块沿用原有识别方式。
 

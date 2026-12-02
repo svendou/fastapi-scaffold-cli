@@ -58,7 +58,14 @@ def remove_entry(source: str, module: str) -> str:
     return result.rstrip() + "\n" if result.strip() else ""
 
 
-def changes_diff(project: Path, changes: dict[str, str | None]) -> str:
+def changes_diff(
+    project: Path, changes: dict[str, str | None], file: str | None = None
+) -> str:
+    if file is not None:
+        rel = Path(file.replace("\\", "/")).as_posix()
+        if rel not in changes:
+            raise GenerateError(f"{file} 不在本次变更中，请使用项目相对路径")
+        changes = {rel: changes[rel]}
     chunks = []
     for rel, after in sorted(changes.items()):
         path = project / rel

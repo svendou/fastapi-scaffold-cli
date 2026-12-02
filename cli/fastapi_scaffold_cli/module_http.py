@@ -2,8 +2,6 @@
 
 from textwrap import dedent
 
-EXAMPLE_UPSTREAM_URL = "https://example.com/"
-
 HTTP_FILES = {
     "{pkg}/application/dto/{p}.py": """
         from pydantic import BaseModel, Field
@@ -62,7 +60,10 @@ HTTP_FILES = {
             "/status",
             summary="查询服务状态",
             description="查询上游服务的可用状态。上游请求失败时返回 502。",
-            responses={{502: {{"model": ErrorResponse, "description": "上游服务请求失败"}}}},
+            responses={{
+                502: {{"model": ErrorResponse, "description": "上游服务请求失败"}},
+                503: {{"model": ErrorResponse, "description": "未配置模块上游地址"}},
+            }},
         )
         async def get_status(reader: {name}StatusDep) -> ApiResponse[{name}Status]:
             return ApiResponse(data=await read_{p}_status(reader))
@@ -71,13 +72,26 @@ HTTP_FILES = {
         import httpx
         import pytest
         from fastapi import FastAPI
+        from pydantic.networks import HttpUrl
 
         from {pkg}.api.dependencies import get_http_client
 
 
-        @pytest.mark.parametrize(("upstream", "expected", "code"), [(200, 200, "OK"), (503, 502, "INTEGRATION_ERROR")])
-        async def test_{p}_status(app: FastAPI, client: httpx.AsyncClient, upstream: int, expected: int, code: str) -> None:
-            transport = httpx.MockTransport(lambda request: httpx.Response(upstream))
+        @pytest.mark.parametrize(("upstream", "expected", "code"), [(200, 200, "OK"), (503, 502, "INTEGRATION_ERROR"), (None, 503, "FEATURE_DISABLED")])
+        async def test_{p}_status(app: FastAPI, client: httpx.AsyncClient, monkeypatch: pytest.MonkeyPatch, upstream: int | None, expected: int, code: str) -> None:
+            url = HttpUrl("https://upstream.test/probe")
+            upstreams = app.state.settings.http.upstreams
+            monkeypatch.delitem(upstreams, "{p}", raising=False)
+            if upstream is not None:
+                monkeypatch.setitem(upstreams, "{p}", url)
+            requested = []
+
+            def handle(request: httpx.Request) -> httpx.Response:
+                requested.append(str(request.url))
+                assert upstream is not None
+                return httpx.Response(upstream)
+
+            transport = httpx.MockTransport(handle)
             async with httpx.AsyncClient(transport=transport) as mock_client:
                 app.dependency_overrides[get_http_client] = lambda: mock_client
                 try:
@@ -85,6 +99,7 @@ HTTP_FILES = {
                 finally:
                     del app.dependency_overrides[get_http_client]
             assert response.status_code == expected
+            assert requested == ([] if upstream is None else [str(url)])
             assert response.json()["code"] == code
             if expected == 200:
                 assert response.json()["data"]["available"] is True
@@ -98,11 +113,21 @@ HTTP_FILES = {
 }
 
 
-def dependency_block(module: str, name: str) -> str:
+def dependency_block(module: str, name: str, *, legacy: bool = False) -> str:
+    parameters = "client: HttpClientDep"
+    body = f'return Http{name}Reader(client, "https://example.com/")'
+    if not legacy:
+        parameters += ", settings: SettingsDep"
+        body = (
+            f'url = settings.http.upstreams.get("{module}")\n'
+            "            if url is None:\n"
+            f'                raise FeatureDisabledError("请配置 HTTP__UPSTREAMS__{module.upper()}")\n'
+            f"            return Http{name}Reader(client, str(url))"
+        )
     return dedent(f"""
         # [scaffold:dependency:{module}]
-        async def get_{module}_reader(client: HttpClientDep) -> {name}Reader:
-            return Http{name}Reader(client, "{EXAMPLE_UPSTREAM_URL}")
+        async def get_{module}_reader({parameters}) -> {name}Reader:
+            {body}
 
 
         {name}StatusDep = Annotated[{name}Reader, Depends(get_{module}_reader)]

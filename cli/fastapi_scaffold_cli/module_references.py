@@ -37,7 +37,7 @@ def project_files(project: Path) -> Iterator[Path]:
 
 def possible_references(
     project: Path, module: str, deleted: list[str], edited: dict[str, str]
-) -> Iterator[tuple[bool, str]]:
+) -> Iterator[tuple[str, str]]:
     terms = {module}
     for rel in deleted:
         terms.update(
@@ -86,5 +86,19 @@ def possible_references(
             ):
                 continue
             if match := pattern.search(line):
-                is_markdown = path.suffix.lower() in {".md", ".markdown", ".mdown"}
-                yield is_markdown, f"{rel}:{number}  {match.group()}"
+                yield reference_category(path), f"{rel}:{number}  {match.group()}"
+
+
+def reference_category(path: Path) -> str:
+    suffix = path.suffix.lower()
+    if suffix in {".md", ".markdown", ".mdown"}:
+        return "Markdown 文档匹配"
+    if (
+        suffix in {".toml", ".yaml", ".yml", ".json", ".ini", ".cfg", ".conf", ".env"}
+        or path.name == ".env"
+        or path.name.startswith(".env.")
+    ):
+        return "配置"
+    if suffix in {".py", ".pyi", ".sh", ".ps1", ".js", ".ts", ".sql"}:
+        return "源码"
+    return "其他文本"

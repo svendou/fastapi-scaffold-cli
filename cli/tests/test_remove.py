@@ -96,10 +96,7 @@ def test_http_preview_manifest_and_reference_scan(
     assert "+++ b/.scaffold/modules.toml" in preview
     assert _snapshot(project) == before
     assert main(args) == 0
-    assert (
-        "src/api/dependencies.py 的 get_topic_pulses_reader 中，把 https://example.com/"
-        in capsys.readouterr().out
-    )
+    assert "HTTP__UPSTREAMS__TOPIC_PULSES" in capsys.readouterr().out
     manifest = project / ".scaffold/modules.toml"
     record = tomllib.loads(manifest.read_text(encoding="utf-8"))["modules"][
         "topic_pulses"
@@ -110,6 +107,10 @@ def test_http_preview_manifest_and_reference_scan(
     config.write_text('plugin = "src.api.routers.topic_pulses"\n', encoding="utf-8")
     before_remove = _snapshot(project)
     remove = ["remove", "topic_pulses", "--path", str(project), "--no-format"]
+    assert main([*remove, "--diff", "--file", "src/api/dependencies.py"]) == 0
+    filtered = capsys.readouterr().out
+    assert "--- a/src/api/dependencies.py" in filtered
+    assert "--- a/.scaffold/modules.toml" not in filtered
     assert main([*remove, "--diff"]) == 0
     preview = capsys.readouterr().out
     assert (
@@ -120,6 +121,7 @@ def test_http_preview_manifest_and_reference_scan(
     assert "-async def get_topic_pulses_reader" in preview
     assert _snapshot(project) == before_remove
     assert main([*remove, "--yes"]) == 0
+    assert not manifest.parent.exists()
     assert _snapshot(project) == {
         **before,
         "plugins.toml": before_remove["plugins.toml"],

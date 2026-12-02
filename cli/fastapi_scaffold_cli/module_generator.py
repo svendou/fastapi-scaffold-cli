@@ -18,7 +18,6 @@ from fastapi_scaffold_cli.module_examples import (
     render_example,
 )
 from fastapi_scaffold_cli.module_http import (
-    EXAMPLE_UPSTREAM_URL,
     HTTP_FILES,
     dependency_block,
 )
@@ -456,6 +455,7 @@ def add_module(
     route_prefix: str | None = None,
     template: str = "minimal",
     diff: bool = False,
+    diff_file: str | None = None,
     dry_run: bool = False,
     fmt: bool = True,
 ) -> ModuleResult:
@@ -463,6 +463,7 @@ def add_module(
     p, s = names.plural, names.singular
     if template not in {"minimal", "http"} or (template == "http" and db):
         raise GenerateError("--template http 适用于无数据库模块")
+    diff = diff or diff_file is not None
     dry_run = dry_run or diff
     prefix = f"/{p}" if route_prefix is None else route_prefix
     if not re.fullmatch(r"(?:/[\w.~\-]+)+", prefix) or any(
@@ -551,6 +552,36 @@ def add_module(
     edits = {route_rel: router}
     if template == "http":
         dep_rel = f"{pkg}/api/dependencies.py"
+        settings_rel = f"{pkg}/config/settings.py"
+        settings = _read(project / settings_rel)
+        http_settings = next(
+            (
+                node
+                for node in ast.parse(settings.text).body
+                if isinstance(node, ast.ClassDef) and node.name == "HTTPSettings"
+            ),
+            None,
+        )
+        if http_settings is None:
+            raise GenerateError(
+                f"{settings_rel} 缺少 HTTPSettings，无法注册模块上游配置"
+            )
+        if not any(
+            isinstance(field, ast.AnnAssign)
+            and isinstance(field.target, ast.Name)
+            and field.target.id == "upstreams"
+            for field in http_settings.body
+        ):
+            # Older projects gain the same shared field as newly generated projects.
+            lines = settings.text.splitlines(keepends=True)
+            lines.insert(
+                http_settings.end_lineno,
+                "    upstreams: dict[str, HttpUrl] = Field(default_factory=dict)\n",
+            )
+            settings.text = insert_import(
+                "".join(lines), "from pydantic.networks import HttpUrl"
+            )
+            edits[settings_rel] = settings
         deps = _read(project / dep_rel)
         if re.search(
             rf"\b(?:{names.pascal}StatusDep|Http{names.pascal}Reader|{names.pascal}Reader|get_{p}_reader)\b",
@@ -588,7 +619,7 @@ def add_module(
         )
         if not dry_run:
             result.notes.append(
-                f"接入前请在 {dep_rel} 的 get_{p}_reader 中，把 {EXAMPLE_UPSTREAM_URL} 换成业务上游地址。"
+                f"请在 config.toml 的 [http.upstreams] 中设置 {p}，或在 .env 设置 HTTP__UPSTREAMS__{p.upper()}。"
             )
     if diff:
         changes = {
@@ -598,7 +629,7 @@ def add_module(
         }
         if old_ports_path:
             changes[old_ports_path] = None
-        result.diff = changes_diff(project, changes)
+        result.diff = changes_diff(project, changes, diff_file)
     if old_ports_path:
         new_ports_path = f"{old_ports_path.removesuffix('.py')}/__init__.py"
         result.notes.append(
