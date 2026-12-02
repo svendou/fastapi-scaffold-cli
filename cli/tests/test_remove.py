@@ -107,6 +107,13 @@ def test_http_preview_manifest_and_reference_scan(
     config.write_text('plugin = "src.api.routers.topic_pulses"\n', encoding="utf-8")
     before_remove = _snapshot(project)
     remove = ["remove", "topic_pulses", "--path", str(project), "--no-format"]
+    assert main([*remove, "--file", "src/config/settings.py"]) == 0
+    retained = capsys.readouterr().out
+    assert "保留 src/config/settings.py（无差异）" in retained
+    assert "[http.upstreams] 下的 topic_pulses" in retained
+    assert "HTTP__UPSTREAMS__TOPIC_PULSES" in retained
+    assert main([*remove, "--file", "src/config/misspelled.py"]) == 1
+    assert _snapshot(project) == before_remove
     assert main([*remove, "--diff", "--file", "src/api/dependencies.py"]) == 0
     filtered = capsys.readouterr().out
     assert "--- a/src/api/dependencies.py" in filtered

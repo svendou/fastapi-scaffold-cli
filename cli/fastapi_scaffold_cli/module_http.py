@@ -101,6 +101,10 @@ HTTP_FILES = {
             assert response.status_code == expected
             assert requested == ([] if upstream is None else [str(url)])
             assert response.json()["code"] == code
+            if upstream is None:
+                message = response.json()["message"]
+                assert "config.toml" in message and "[http.upstreams]" in message
+                assert ".env" in message and "HTTP__UPSTREAMS__{env_module}" in message
             if expected == 200:
                 assert response.json()["data"]["available"] is True
 
@@ -113,6 +117,13 @@ HTTP_FILES = {
 }
 
 
+def upstream_hint(module: str) -> str:
+    return (
+        f"请在 config.toml 的 [http.upstreams] 中设置 {module}，"
+        f"或在 .env 设置 HTTP__UPSTREAMS__{module.upper()}。"
+    )
+
+
 def dependency_block(module: str, name: str, *, legacy: bool = False) -> str:
     parameters = "client: HttpClientDep"
     body = f'return Http{name}Reader(client, "https://example.com/")'
@@ -121,7 +132,7 @@ def dependency_block(module: str, name: str, *, legacy: bool = False) -> str:
         body = (
             f'url = settings.http.upstreams.get("{module}")\n'
             "            if url is None:\n"
-            f'                raise FeatureDisabledError("请配置 HTTP__UPSTREAMS__{module.upper()}")\n'
+            f'                raise FeatureDisabledError("{upstream_hint(module)}")\n'
             f"            return Http{name}Reader(client, str(url))"
         )
     return dedent(f"""

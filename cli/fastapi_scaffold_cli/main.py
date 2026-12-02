@@ -432,12 +432,24 @@ def _run_remove(args: argparse.Namespace) -> int:
             print(f"    ? {ref}")
     if plan.manifest is not None:
         print(f"  更新模块清单 {MANIFEST}")
+    if plan.shared_settings:
+        print(f"  保留 {plan.shared_settings}（无差异）：HTTP 配置由项目共享。")
+        print(
+            f"  若已配置此模块，请核对 config.toml 的 [http.upstreams] 下的 {names.plural} "
+            f"和 .env 中的 HTTP__UPSTREAMS__{names.plural.upper()}，确认无其他调用后可手工清理。"
+        )
     args.diff = args.diff or args.file is not None
     if args.diff:
         changes = {**dict.fromkeys(plan.delete), **edited}
         if plan.manifest is not None:
             changes[MANIFEST] = plan.manifest or None
-        print(changes_diff(plan.project, changes, args.file), end="")
+        selected = (
+            Path(args.file.replace("\\", "/")).as_posix()
+            if args.file is not None
+            else None
+        )
+        if selected is None or selected != plan.shared_settings:
+            print(changes_diff(plan.project, changes, args.file), end="")
     if plan.migration and not plan.purge_migration:
         print(f"  保留迁移：{plan.migration}（删除后需另写删表迁移，见执行后的提示）")
 

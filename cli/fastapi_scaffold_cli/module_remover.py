@@ -39,7 +39,7 @@ from fastapi_scaffold_cli.module_generator import (
     find_alembic_head,
     repository_ports_path,
 )
-from fastapi_scaffold_cli.module_http import dependency_block
+from fastapi_scaffold_cli.module_http import dependency_block, upstream_hint
 from fastapi_scaffold_cli.module_manifest import MANIFEST, read_manifest, remove_entry
 
 _ENTITY_IMPORT = re.compile(r"^from \w+\.domain\.entities\.(\w+) import \w+", re.M)
@@ -250,6 +250,7 @@ class RemovalPlan:
     purge_migration: bool = False
     uncommitted: list[str] = field(default_factory=list)
     notes: list[str] = field(default_factory=list)
+    shared_settings: str | None = None
     manifest: str | None = None
 
 
@@ -450,6 +451,9 @@ def plan_removal(
             ]
         )
     if kind == "http":
+        settings_rel = f"{pkg}/config/settings.py"
+        if (project / settings_rel).is_file():
+            plan.shared_settings = settings_rel
         block = re.compile(
             rf"^# \[scaffold:dependency:{p}\]\n.*?^# \[/scaffold:dependency:{p}\]\n\n*",
             re.M | re.S,
@@ -467,6 +471,11 @@ def plan_removal(
 
         pristine = generated and wiring_code(generated.group()) in (
             wiring_code(original),
+            wiring_code(
+                original.replace(
+                    upstream_hint(p), f"请配置 HTTP__UPSTREAMS__{p.upper()}"
+                )
+            ),
             wiring_code(dependency_block(p, pascal, legacy=True)),
         )
         if not pristine:

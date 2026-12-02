@@ -20,6 +20,7 @@ from fastapi_scaffold_cli.module_examples import (
 from fastapi_scaffold_cli.module_http import (
     HTTP_FILES,
     dependency_block,
+    upstream_hint,
 )
 from fastapi_scaffold_cli.module_manifest import MANIFEST, add_entry, changes_diff
 
@@ -503,6 +504,7 @@ def add_module(
                 .format(
                     pkg=pkg,
                     p=p,
+                    env_module=p.upper(),
                     s=s,
                     name=names.pascal,
                     prefix=json.dumps(prefix, ensure_ascii=False),
@@ -614,13 +616,15 @@ def add_module(
     )
     result.notes.append(f"更新模块清单 {MANIFEST}")
     if template == "http":
+        if settings_rel in edits:
+            result.notes.append(
+                f"{settings_rel} 首次补充项目共享的 HTTPSettings.upstreams 配置，供各模块复用，删除模块时保留。"
+            )
         result.notes.append(
             f"{pkg}/api/dependencies.py 注册 get_{p}_reader 和 {names.pascal}StatusDep"
         )
         if not dry_run:
-            result.notes.append(
-                f"请在 config.toml 的 [http.upstreams] 中设置 {p}，或在 .env 设置 HTTP__UPSTREAMS__{p.upper()}。"
-            )
+            result.notes.append(upstream_hint(p))
     if diff:
         changes = {
             **created,
