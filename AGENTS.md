@@ -116,15 +116,6 @@ RequestContextMiddleware   生成/透传 X-Request-ID，访问日志，未捕获
 
 ## 4. 项目与模块操作
 
-本节以 CLI **v0.3.7** 为准，可用 `fastapi-scaffold --version` 核对。
-
-- v0.3.5 的数据库模块已按模块名生成独立的仓储协议，`UnitOfWork` 声明在 `repositories/__init__.py`。
-- v0.3.3 的 `add --db` 新建 7 个文件，仓储协议和工作单元都注册在 `ports/repositories.py`。
-- v0.3.1–v0.3.2 只注册路由，数据库仓储由业务接入。
-- v0.3.0 默认生成无数据库查询样板，`add --db` 生成 CRUD 和建表迁移。v0.2.1–v0.2.9 的 `add` 默认生成数据库 CRUD 和建表迁移。
-
-新增模块先用 4.0 中对应的命令创建骨架，再按业务实现。删除已生成的模块按 4.5 操作。
-
 ### 4.0 常用命令
 
 | 命令 | 用途 |
