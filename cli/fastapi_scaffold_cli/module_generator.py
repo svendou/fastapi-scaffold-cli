@@ -6,6 +6,7 @@ import re
 import shutil
 from dataclasses import dataclass, field
 from pathlib import Path
+from textwrap import dedent
 
 from fastapi_scaffold_cli.generator import (
     GenerateError,
@@ -16,6 +17,8 @@ from fastapi_scaffold_cli.module_examples import (
     NO_DB_EXAMPLES,
     render_example,
 )
+from fastapi_scaffold_cli.module_http import HTTP_FILES, dependency_block
+from fastapi_scaffold_cli.module_manifest import MANIFEST, add_entry, changes_diff
 
 MODULE_PATTERN = re.compile(r"^[a-z][a-z0-9]*(_[a-z0-9]+)*$")
 RESERVED_NAMES = frozenset(
@@ -315,6 +318,7 @@ def find_alembic_head(versions_dir: Path) -> str | None:
 @dataclass(slots=True)
 class ModuleResult:
     route_prefix: str
+    diff: str = ""
     created: list[str] = field(default_factory=list)
     modified: list[str] = field(default_factory=list)
     notes: list[str] = field(default_factory=list)
@@ -446,11 +450,16 @@ def add_module(
     *,
     db: bool = True,
     route_prefix: str | None = None,
+    template: str = "minimal",
+    diff: bool = False,
     dry_run: bool = False,
     fmt: bool = True,
 ) -> ModuleResult:
     pkg = detect_package(project)
     p, s = names.plural, names.singular
+    if template not in {"minimal", "http"} or (template == "http" and db):
+        raise GenerateError("--template http 适用于无数据库模块")
+    dry_run = dry_run or diff
     prefix = f"/{p}" if route_prefix is None else route_prefix
     if not re.fullmatch(r"(?:/[\w.~\-]+)+", prefix) or any(
         segment in {".", ".."} for segment in prefix.split("/")
@@ -481,7 +490,23 @@ def add_module(
         path = pattern.format(pkg=pkg, p=p, s=s)
         docstring = json.dumps(f"{names.label}模块。{role}", ensure_ascii=False)
         created[path] = f"{docstring}\n{classes.get(pattern, '')}"
-        if pattern in examples:
+        if template == "http":
+            created[path] += (
+                "\n"
+                + dedent(HTTP_FILES[pattern])
+                .strip()
+                .format(
+                    pkg=pkg,
+                    p=p,
+                    s=s,
+                    name=names.pascal,
+                    prefix=json.dumps(prefix, ensure_ascii=False),
+                    route=prefix,
+                    tag=json.dumps(names.label, ensure_ascii=False),
+                )
+                + "\n"
+            )
+        elif pattern in examples:
             created[path] += render_example(
                 examples[pattern],
                 pkg,
@@ -495,11 +520,12 @@ def add_module(
     module_router = f"{pkg}/api/routers/{p}.py"
     module_kind = "db-ports" if db else "no-db"
     tag = json.dumps(names.label, ensure_ascii=False)
-    created[module_router] += (
-        "\nfrom fastapi import APIRouter\n\n"
-        f"# [scaffold:module:{module_kind}:{s}]\n"
-        f'router = APIRouter(prefix="{prefix}", tags=[{tag}])\n'
-    )
+    if template != "http":
+        created[module_router] += (
+            "\nfrom fastapi import APIRouter\n\n"
+            f"# [scaffold:module:{module_kind}:{s}]\n"
+            f'router = APIRouter(prefix="{prefix}", tags=[{tag}])\n'
+        )
     conflicts = [
         rel
         for rel in created
@@ -519,6 +545,28 @@ def add_module(
     )
 
     edits = {route_rel: router}
+    if template == "http":
+        dep_rel = f"{pkg}/api/dependencies.py"
+        deps = _read(project / dep_rel)
+        if re.search(
+            rf"\b(?:{names.pascal}StatusDep|Http{names.pascal}Reader|{names.pascal}Reader|get_{p}_reader)\b",
+            deps.text,
+        ):
+            raise GenerateError(f"{dep_rel} 已存在同名模块依赖")
+        for layer, symbol in (
+            ("application.ports", f"{names.pascal}Reader"),
+            ("infra.adapters", f"Http{names.pascal}Reader"),
+        ):
+            deps.text = insert_import(
+                deps.text, f"from {pkg}.{layer}.{p} import {symbol}"
+            )
+        deps.text = insert_before_anchor(
+            deps.text,
+            "[scaffold:service-dependencies]",
+            [dependency_block(p, names.pascal), "", ""],
+            dep_rel,
+        )
+        edits[dep_rel] = deps
     old_ports_path = None
     if db:
         repository_edits, old_ports_path = _register_repository(project, pkg, names)
@@ -526,6 +574,23 @@ def add_module(
     result = ModuleResult(
         route_prefix=prefix, created=sorted(created), modified=sorted(edits)
     )
+    manifest = add_entry(
+        project, p, "db" if db else template, s, prefix, sorted(created)
+    )
+    result.notes.append(f"更新模块清单 {MANIFEST}")
+    if template == "http":
+        result.notes.append(
+            f"{pkg}/api/dependencies.py 注册 get_{p}_reader 和 {names.pascal}StatusDep"
+        )
+    if diff:
+        changes = {
+            **created,
+            **{rel: file.text for rel, file in edits.items()},
+            MANIFEST: manifest,
+        }
+        if old_ports_path:
+            changes[old_ports_path] = None
+        result.diff = changes_diff(project, changes)
     if old_ports_path:
         new_ports_path = f"{old_ports_path.removesuffix('.py')}/__init__.py"
         result.notes.append(
@@ -541,6 +606,7 @@ def add_module(
         _write(project / rel_path, file)
     if old_ports_path:
         (project / old_ports_path).unlink()
+    _write(project / MANIFEST, _TextFile(manifest, "\n"))
 
     if fmt and not _format_files(project, [*result.created, *result.modified]):
         result.notes.append(

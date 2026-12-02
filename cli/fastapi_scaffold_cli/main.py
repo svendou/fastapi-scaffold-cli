@@ -134,6 +134,13 @@ def build_parser() -> tuple[
 
     add = command("add", "新增业务模块骨架（加 --db 生成数据库层并接入工作单元）")
     add.add_argument(
+        "--template",
+        choices=("minimal", "http"),
+        default="minimal",
+        help="http 生成可运行的上游状态接口、依赖和测试",
+    )
+    add.add_argument("--diff", action="store_true", help="只预览生成内容和注册差异")
+    add.add_argument(
         "name",
         help="模块名，用小写字母、数字和下划线，如 amazon_trends、orders。"
         "默认用作模块路由前缀，使用 --db 时也作为表名",
@@ -181,6 +188,9 @@ def build_parser() -> tuple[
 
     remove = command("remove", "删除 add 生成的业务模块，并撤销它在已有文件中的注册")
     remove.add_argument("name", help="模块名，与 add 时相同，如 orders")
+    remove.add_argument(
+        "--diff", action="store_true", help="只预览删除内容和撤销注册差异"
+    )
     remove.add_argument(
         "--singular",
         metavar="单数",
@@ -320,11 +330,14 @@ def _run_add(args: argparse.Namespace) -> int:
     from fastapi_scaffold_cli.module_generator import add_module, build_names
 
     names = build_names(args.name, args.singular, args.label, db=args.db)
+    args.dry_run = args.dry_run or args.diff
     result = add_module(
         args.path.resolve(),
         names,
         db=args.db,
         route_prefix=args.route_prefix,
+        template=args.template,
+        diff=args.diff,
         dry_run=args.dry_run,
         fmt=not args.no_format,
     )
@@ -342,6 +355,13 @@ def _run_add(args: argparse.Namespace) -> int:
     for note in result.notes:
         print(f"  - {note}")
     print(f"\n路由前缀（按默认总路由）：/api/v1{result.route_prefix}")
+    if args.diff:
+        print(result.diff, end="")
+    if args.template == "http":
+        print(
+            f"GET /api/v1{result.route_prefix}/status；运行 uv run pytest tests/test_{names.plural}.py"
+        )
+        return 0
     if not args.dry_run:
         print("在模块路由文件中添加实际接口。")
         if args.db:
@@ -360,6 +380,8 @@ def _run_add(args: argparse.Namespace) -> int:
 
 def _run_remove(args: argparse.Namespace) -> int:
     from fastapi_scaffold_cli.generator import GenerateError
+    from fastapi_scaffold_cli.module_manifest import MANIFEST, changes_diff
+    from fastapi_scaffold_cli.module_references import possible_references
     from fastapi_scaffold_cli.module_remover import (
         apply_removal,
         plan_removal,
@@ -387,13 +409,28 @@ def _run_remove(args: argparse.Namespace) -> int:
             print(f"    ? {item}")
     warnings = list(removal_import_warnings(plan))
     if warnings:
-        print("  请手动检查以下 Python 导入（行号对应删除前的文件）：")
+        print("  静态导入检查（已确认的引用及解析提示）：")
         for warning in warnings:
             print(f"    ! {warning}")
+    edited = {rel: file.text for rel, file in plan.edits.items()}
+    possible = list(
+        possible_references(plan.project, names.plural, plan.delete, edited)
+    )
+    if possible:
+        print("  可能引用（文本匹配，请人工检查）：")
+        for ref in possible:
+            print(f"    ? {ref}")
+    if plan.manifest is not None:
+        print(f"  更新模块清单 {MANIFEST}")
+    if args.diff:
+        changes = {**dict.fromkeys(plan.delete), **edited}
+        if plan.manifest is not None:
+            changes[MANIFEST] = plan.manifest or None
+        print(changes_diff(plan.project, changes), end="")
     if plan.migration and not plan.purge_migration:
         print(f"  保留迁移：{plan.migration}（删除后需另写删表迁移，见执行后的提示）")
 
-    if args.dry_run:
+    if args.dry_run or args.diff:
         print("\n  dry-run：未写入任何文件")
         return 0
     if not args.yes:

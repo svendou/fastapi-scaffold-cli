@@ -156,6 +156,10 @@ RequestContextMiddleware   生成/透传 X-Request-ID，访问日志，未捕获
 
 ### 4.3 生成之后必须做（AI 的工作）
 
+需要可运行的外部 HTTP 服务示例时，使用 `fastapi-scaffold add topic_pulses --template http --route-prefix /topics/pulses`。它生成状态 DTO、端口、适配器、用例和 `GET /api/v1/topics/pulses/status`，在 `api/dependencies.py` 装配共享客户端。将依赖函数中的示例上游地址换成业务地址。运行 `uv run pytest tests/test_topic_pulses.py` 可用 MockTransport 验证成功响应和上游错误。
+
+`add` 和 `remove` 均支持 `--diff`，该选项只预览格式化前的代码、注册和清单差异。新增模块在 `.scaffold/modules.toml` 记录模板类型、版本、模块文件和路由前缀。删除时结合清单与注册锚点检查。没有清单记录的旧模块沿用原有识别方式。
+
 1. 按需实现 DTO、用例、端口、适配器和测试，并装配依赖。按接口场景实现登录、权限和其他业务规则。
 2. 为新增接口补齐 OpenAPI 文档（见下方约定）。
 3. 数据库模块按业务实现领域实体、ORM 模型和仓储方法，同时补齐仓储协议的方法签名。只读查询直接调用仓储，写操作由用例决定何时 `await uow.commit()`。定义并注册 ORM 模型后，再按第 9 节生成并检查迁移。
@@ -195,7 +199,7 @@ OrderStatusDep = Annotated[OrderStatusReader, Depends(get_order_status_reader)]
 AI 按下面的顺序做（删除不可逆，**必须先让用户确认**）：
 
 1. 先预览：`fastapi-scaffold remove orders --dry-run`，把输出里“将删除文件 / 将撤销注册 / 没找到”的列表给用户看。
-   预览还会列出撤销注册后仍导入待删模块的 Python 文件和当前行号。逐项检查并手动处理这些导入。动态导入需自行检查。标着“未提交到 git，删除后无法找回”的文件要特别提醒。
+   预览列出仍导入待删模块的 Python 文件和行号，并单独列出文本中匹配模块名或路径的可能引用。逐项核对动态导入、配置和运行时注册。标着“未提交到 git，删除后无法找回”的文件要特别提醒。
 2. 用户同意后执行：`fastapi-scaffold remove orders --yes`（AI 的终端是非交互环境，不加 `--yes` 会直接报错，不会删除任何东西）。
 3. 按第 9 节处理业务自行添加的迁移，再运行 `uv run ruff check . && uv run pytest`。
 

@@ -70,7 +70,7 @@ LanguageModelDep = Annotated[LanguageModel, Depends(get_language_model)]
 # ---------- 业务服务 ----------
 
 
-# [scaffold:service-dependencies] 供旧版 CLI 识别服务依赖，勿删除
+# [scaffold:service-dependencies] HTTP 模块在此处注册依赖，勿删除
 
 
 # ---------- 通用参数 ----------

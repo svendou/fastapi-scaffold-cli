@@ -1,4 +1,5 @@
 import hashlib
+import tomllib
 from pathlib import Path
 
 import pytest
@@ -73,6 +74,50 @@ def _snapshot(root: Path) -> dict[str, str]:
     }
 
 
+def test_http_preview_manifest_and_reference_scan(
+    project: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    args = [
+        "add",
+        "topic_pulses",
+        "--template",
+        "http",
+        "--path",
+        str(project),
+        "--route-prefix",
+        "/topics/pulses",
+        "--no-format",
+    ]
+    before = _snapshot(project)
+    assert main([*args, "--diff"]) == 0
+    preview = capsys.readouterr().out
+    assert "+++ b/src/api/dependencies.py" in preview
+    assert "+async def get_topic_pulses_reader" in preview
+    assert "+++ b/.scaffold/modules.toml" in preview
+    assert _snapshot(project) == before
+    assert main(args) == 0
+    manifest = project / ".scaffold/modules.toml"
+    record = tomllib.loads(manifest.read_text(encoding="utf-8"))["modules"][
+        "topic_pulses"
+    ]
+    assert record["template"] == "http" and record["route_prefix"] == "/topics/pulses"
+    assert len(record["files"]) == 6
+    config = project / "plugins.toml"
+    config.write_text('plugin = "src.api.routers.topic_pulses"\n', encoding="utf-8")
+    before_remove = _snapshot(project)
+    remove = ["remove", "topic_pulses", "--path", str(project), "--no-format"]
+    assert main([*remove, "--diff"]) == 0
+    preview = capsys.readouterr().out
+    assert "plugins.toml:1" in preview
+    assert "-async def get_topic_pulses_reader" in preview
+    assert _snapshot(project) == before_remove
+    assert main([*remove, "--yes"]) == 0
+    assert _snapshot(project) == {
+        **before,
+        "plugins.toml": before_remove["plugins.toml"],
+    }
+
+
 def test_remove_warns_about_surviving_imports(
     project: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
@@ -139,6 +184,8 @@ def _legacy_crud_migration(
     project: Path, module: str, revision: str, down_revision: str | None = None
 ) -> Path:
     result = add_module(project, build_names(module, None, None), fmt=False)
+    # Legacy projects predate module manifests and router markers.
+    (project / ".scaffold/modules.toml").unlink()
     ports = project / "src/application/ports/repositories"
     protocol = build_names(module, None, None).pascal + "Repository"
     entry = ports / "_unit_of_work.py"

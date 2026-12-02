@@ -38,11 +38,13 @@ from fastapi_scaffold_cli.module_generator import (
     find_alembic_head,
     repository_ports_path,
 )
+from fastapi_scaffold_cli.module_http import dependency_block
+from fastapi_scaffold_cli.module_manifest import MANIFEST, read_manifest, remove_entry
 
 _ENTITY_IMPORT = re.compile(r"^from \w+\.domain\.entities\.(\w+) import \w+", re.M)
 _NO_DB_MODULE = re.compile(r"^# \[scaffold:no-db-module:([a-z][a-z0-9_]*)\]$", re.M)
 _MODULE = re.compile(
-    r"^# \[scaffold:module:(db-ports|db-uow|db|no-db):([a-z][a-z0-9_]*)\]$", re.M
+    r"^# \[scaffold:module:(db-ports|db-uow|db|no-db|http):([a-z][a-z0-9_]*)\]$", re.M
 )
 
 
@@ -247,6 +249,7 @@ class RemovalPlan:
     purge_migration: bool = False
     uncommitted: list[str] = field(default_factory=list)
     notes: list[str] = field(default_factory=list)
+    manifest: str | None = None
 
 
 def _target_imports(
@@ -333,9 +336,25 @@ def plan_removal(
             no_db_singular = match.group(1)
             break
     kind = skeleton.group(1) if skeleton else None
-    db = kind != "no-db" if skeleton else no_db_singular is None
+    source, entries = read_manifest(project)
+    entry = entries.get(plural)
+    if entry is not None:
+        kinds = {"db": "db-ports", "minimal": "no-db", "http": "http"}
+        if (
+            not isinstance(entry, dict)
+            or not isinstance(entry.get("template"), str)
+            or entry.get("template") not in kinds
+            or not isinstance(entry.get("singular"), str)
+            or not isinstance(entry.get("files"), list)
+        ):
+            raise GenerateError(f"{MANIFEST} 中的 {plural} 记录无效")
+        kind = kinds[entry["template"]]
+    modern = skeleton is not None or entry is not None
+    db = kind not in {"no-db", "http"} if modern else no_db_singular is None
     recorded_singular = skeleton.group(2) if skeleton else no_db_singular
-    if db and not skeleton:
+    if entry:
+        recorded_singular = entry["singular"]
+    if db and not modern:
         check_project(project)
     elif purge_migration:
         raise GenerateError(
@@ -354,12 +373,16 @@ def plan_removal(
     )
     p, s, pascal = names.plural, names.singular, names.pascal
     plan = RemovalPlan(project=project, names=names)
+    if entry:
+        plan.manifest = remove_entry(source, plural)
 
     # 1) 模块文件
     for pattern in COMMON_FILES | (DB_FILES if db else NO_DB_FILES):
         if pattern == REPOSITORY_PORT_FILE and kind != "db-ports":
             continue
         rel = pattern.format(pkg=pkg, s=s, p=p)
+        if entry and rel not in entry["files"]:
+            continue
         if (project / rel).is_file():
             plan.delete.append(rel)
 
@@ -393,7 +416,7 @@ def plan_removal(
                 ),
             )
         )
-    elif kind == "db-uow" or (not skeleton and db):
+    elif kind == "db-uow" or (not modern and db):
         steps.append(
             (
                 ports_path,
@@ -401,7 +424,7 @@ def plan_removal(
                 lambda t: remove_class_block(t, f"class {pascal}Repository(Protocol):"),
             )
         )
-    if kind in ("db-ports", "db-uow") or (not skeleton and db):
+    if kind in ("db-ports", "db-uow") or (not modern and db):
         steps.extend(
             [
                 (
@@ -425,7 +448,49 @@ def plan_removal(
                 ),
             ]
         )
-    if not skeleton:
+    if kind == "http":
+        block = re.compile(
+            rf"^# \[scaffold:dependency:{p}\]\n.*?^# \[/scaffold:dependency:{p}\]\n\n*",
+            re.M | re.S,
+        )
+        dep_path = project / dependency_path
+        generated = block.search(_read(dep_path).text) if dep_path.is_file() else None
+        # Retain customized wiring and its imports for manual cleanup.
+        original = dependency_block(p, pascal)
+
+        def wiring_code(text: str) -> str:
+            try:
+                return ast.dump(ast.parse(text))
+            except SyntaxError:
+                return ""
+
+        pristine = generated and wiring_code(generated.group()) == wiring_code(original)
+        if not pristine:
+            plan.not_found.append(
+                f"{dependency_path}: {pascal}StatusDep 已修改或缺少模块锚点，请手动清理"
+            )
+    if kind == "http" and pristine:
+        for layer, symbol in (
+            ("application.ports", f"{pascal}Reader"),
+            ("infra.adapters", f"Http{pascal}Reader"),
+        ):
+            steps.append(
+                (
+                    dependency_path,
+                    f"import {symbol}",
+                    lambda t, layer=layer, symbol=symbol: remove_import_name(
+                        t, f"{pkg}.{layer}.{p}", symbol
+                    ),
+                )
+            )
+        steps.append(
+            (
+                dependency_path,
+                f"{pascal}StatusDep",
+                lambda t: block.subn("", t, count=1),
+            )
+        )
+    if not modern:
         steps.extend(
             [
                 (
@@ -487,7 +552,7 @@ def plan_removal(
         else:
             plan.not_found.append(f"{rel}: {label}")
 
-    if skeleton or not db:
+    if modern or not db:
         plan.uncommitted = _uncommitted(project, plan.delete)
         return plan
 
@@ -526,6 +591,10 @@ def apply_removal(plan: RemovalPlan, *, fmt: bool = True) -> list[str]:
         _write(plan.project / rel, file)
     for rel in plan.delete:
         (plan.project / rel).unlink()
+    if plan.manifest:
+        _write(plan.project / MANIFEST, _TextFile(plan.manifest, "\n"))
+    elif plan.manifest == "":
+        (plan.project / MANIFEST).unlink()
 
     notes: list[str] = []
     if fmt and plan.edits:

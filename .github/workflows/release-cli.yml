@@ -147,6 +147,7 @@ jobs:
           uv run --project "$GITHUB_WORKSPACE/cli" fastapi-scaffold add --db orders --label 订单
           uv run --project "$GITHUB_WORKSPACE/cli" fastapi-scaffold add --db line_items --singular line_item
           uv run --project "$GITHUB_WORKSPACE/cli" fastapi-scaffold add amazon_trends
+          uv run --project "$GITHUB_WORKSPACE/cli" fastapi-scaffold add topic_pulses --template http --route-prefix /topics/pulses
       - name: lint / 测试 / 迁移
         run: |
           cd "$RUNNER_TEMP/e2e-api"
