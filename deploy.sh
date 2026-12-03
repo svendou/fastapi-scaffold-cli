@@ -232,10 +232,10 @@ configure_mirror() (
 
 menu() {
     local -a entries=(
-        'status|查看服务状态'
-        'logs|跟踪 API 日志'
-        'deploy|部署当前目录的代码'
-        'deploy --no-cache|部署当前代码（无缓存构建）'
+        'status|查看容器运行状态'
+        'logs|实时查看 API 日志'
+        'deploy|部署当前代码（日常更新）'
+        'deploy --no-cache|部署当前代码（刷新基础镜像，无缓存重建）'
         'rollback|回滚到上一镜像'
         'migrate|执行数据库迁移'
         'restart|重启 API'
@@ -249,7 +249,7 @@ menu() {
     local selected=0 count=${#entries[@]} index entry key arrow
     local -a args
 
-    printf '\n%s 部署菜单（↑/↓ 选择，回车执行，q 退出）\n' "$IMAGE_NAME"
+    printf '\n部署菜单（↑/↓ 选择，回车执行，q 退出）\n'
     while true; do
         for index in "${!entries[@]}"; do
             entry=${entries[index]}
