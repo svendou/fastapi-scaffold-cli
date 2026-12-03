@@ -354,6 +354,7 @@ reply = await llm.chat(messages, model_name="gpt")
 ./deploy.sh                    # 在 SSH 终端用 ↑/↓ 选择操作，回车执行，q 退出
 ./deploy.sh deploy             # 构建 → 按配置迁移 → 切换 → 检查
 ./deploy.sh deploy --no-cache  # 拉取最新基础镜像全量构建
+./deploy.sh mirror             # 配置本机 Docker Hub 镜像加速，回车使用 DaoCloud
 ./deploy.sh rollback           # 回滚到上一个版本（镜像标签 :previous）
 ./deploy.sh migrate           # 手动执行迁移（启用了数据库时）
 ./deploy.sh status | logs [服务] [行数] | restart [服务] | shell [服务] | prune

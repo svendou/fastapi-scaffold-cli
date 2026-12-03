@@ -5,6 +5,7 @@
 #   ./deploy.sh deploy [--no-cache]   从当前目录构建 → 按配置迁移 → 替换容器 → 就绪检查
 #   ./deploy.sh rollback              回滚到上一次成功部署的镜像
 #   ./deploy.sh migrate               手动执行数据库迁移（使用当前镜像；未启用数据库时跳过）
+#   ./deploy.sh mirror [HTTPS地址]    配置本机 Docker Hub 加速，默认使用 DaoCloud
 #   ./deploy.sh status | logs [服务] [行数] | restart [服务] | stop | shell [服务] | prune
 #
 # 设计要点
@@ -150,6 +151,85 @@ prune() {
         | xargs -r -I{} docker image rm "$IMAGE_NAME:{}" || true
 }
 
+configure_mirror() (
+    local mirror=${1:-https://docker.m.daocloud.io}
+    if (( $# == 0 )) && [[ -t 0 ]]; then
+        local input
+        printf '配置本机 Docker 服务。回车使用 DaoCloud，或输入 HTTPS 镜像源地址。\n'
+        read -r -p "镜像源 [$mirror]（q 退出）> " input || return 0
+        [[ $input == q ]] && return 0
+        mirror=${input:-$mirror}
+    fi
+    mirror=${mirror%/}
+    [[ $mirror =~ ^https://[a-zA-Z0-9.-]+(:[0-9]+)?$ ]] || die "请输入 HTTPS 镜像源地址，例如 https://docker.m.daocloud.io"
+    if (( EUID != 0 )); then
+        exec sudo -- bash "$PROJECT_DIR/deploy.sh" mirror "$mirror"
+    fi
+
+    local tool config=/etc/docker/daemon.json work
+    for tool in jq dockerd docker systemctl flock; do
+        command -v "$tool" >/dev/null || die "配置 Docker 镜像源需要 $tool"
+    done
+    systemctl is-active --quiet docker || die "需要本机运行中的 docker.service"
+    [[ $(systemctl show -p CanReload --value docker) == yes ]] || die "本机 docker.service 不支持热加载"
+
+    config=$(realpath -m "$config")
+    local dir
+    dir=$(dirname "$config")
+    mkdir -p "$dir"
+    exec 8<"$dir"
+    flock -x 8
+    work=$(mktemp -d "$dir/.mirror.XXXXXXXX")
+    local pending=0
+    finish_mirror_update() {
+        if (( pending )); then
+            if [[ -f $work/original ]]; then
+                mv -fT -- "$work/original" "$config" || return 1
+            else
+                rm -f -- "$config" || return 1
+            fi
+            systemctl reload docker || warn "原配置文件已恢复，请检查 docker.service 的加载状态"
+        fi
+        rm -f -- "$work/original" "$work/daemon.json"
+        rmdir -- "$work"
+    }
+    trap finish_mirror_update EXIT
+    trap 'exit 130' INT
+    trap 'exit 143' TERM
+    trap 'exit 129' HUP
+    if [[ -e $config ]]; then
+        cp -p -- "$config" "$work/original"
+        cp -p -- "$config" "$work/daemon.json"
+    else
+        printf '{}\n' > "$work/daemon.json"
+    fi
+
+    # 只调整拉取顺序，保留其他镜像源及 daemon 的全部设置。
+    local updated
+    updated=$(jq -e --arg mirror "$mirror" '
+        if type != "object" then error("daemon.json 必须是 JSON 对象") else . end
+        | .["registry-mirrors"] |= ([$mirror] + ((. // []) | map(select(rtrimstr("/") != $mirror))))
+    ' "$work/daemon.json") || die "无法解析 Docker 配置，请检查 $config"
+    printf '%s\n' "$updated" > "$work/daemon.json"
+    dockerd --validate --config-file "$work/daemon.json" || die "Docker 配置校验失败"
+
+    pending=1
+    mv -fT -- "$work/daemon.json" "$config"
+    if systemctl reload docker; then
+        local attempt
+        for attempt in {1..10}; do
+            if docker --host unix:///var/run/docker.sock info --format '{{json .RegistryConfig.Mirrors}}' |
+                jq -e --arg mirror "$mirror" '(.[0] // "") | rtrimstr("/") == $mirror' >/dev/null; then
+                pending=0
+                log "Docker Hub 首选镜像源已生效：$mirror"
+                return 0
+            fi
+            sleep 0.3
+        done
+    fi
+    die "镜像源未生效，正在恢复原配置"
+)
+
 menu() {
     local -a entries=(
         'status|查看服务状态'
@@ -161,6 +241,7 @@ menu() {
         'restart|重启 API'
         'stop|停止项目服务'
         'shell|进入 API 容器'
+        'mirror|配置 Docker Hub 国内镜像加速'
         'prune|清理镜像和构建缓存'
         'help|查看命令帮助'
         'exit|退出'
@@ -201,7 +282,7 @@ menu() {
 }
 
 usage() {
-    sed -n '2,16p' "$0" | sed 's/^# \{0,1\}//'
+    sed -n '2,17p' "$0" | sed 's/^# \{0,1\}//'
     cat <<EOF
 
 可调环境变量：COMPOSE_FILE IMAGE_NAME WAIT_TIMEOUT MIN_FREE_GB
@@ -224,6 +305,7 @@ case "$cmd" in
     restart)  preflight; acquire_lock; compose restart "${1:-api}" ;;
     stop)     acquire_lock; compose stop ;;
     shell)    compose exec "${1:-api}" sh ;;
+    mirror)   configure_mirror "$@" ;;
     prune)    prune ;;
     help|-h|--help) usage ;;
     *) usage >&2; exit 2 ;;
