@@ -351,6 +351,7 @@ reply = await llm.chat(messages, model_name="gpt")
 服务器（Linux + Docker Compose v2）。**只部署应用本身**，数据库 / Redis 由你自行提供：在 `config.toml` 中开启，在 `.env` 中配置地址；它们在宿主机上时，容器内地址写 `host.docker.internal`。
 
 ```bash
+./deploy.sh                    # 在 SSH 终端用 ↑/↓ 选择操作，回车执行，q 退出
 ./deploy.sh deploy             # 构建 → 按配置迁移 → 切换 → 检查
 ./deploy.sh deploy --no-cache  # 拉取最新基础镜像全量构建
 ./deploy.sh rollback           # 回滚到上一个版本（镜像标签 :previous）

@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # =============================================================================
 # deploy.sh — 单机 Docker Compose 部署工具（在 Linux 服务器上运行）
-#
-#   ./deploy.sh deploy [--no-cache]   构建 → 迁移 → 滚动替换 → 健康检查，失败自动回滚
+#   ./deploy.sh                      打开交互菜单，用 ↑/↓ 选择，回车执行
+#   ./deploy.sh deploy [--no-cache]   从当前目录构建 → 按配置迁移 → 替换容器 → 就绪检查
 #   ./deploy.sh rollback              回滚到上一次成功部署的镜像
 #   ./deploy.sh migrate               手动执行数据库迁移（使用当前镜像；未启用数据库时跳过）
 #   ./deploy.sh status | logs [服务] [行数] | restart [服务] | stop | shell [服务] | prune
@@ -150,6 +150,56 @@ prune() {
         | xargs -r -I{} docker image rm "$IMAGE_NAME:{}" || true
 }
 
+menu() {
+    local -a entries=(
+        'status|查看服务状态'
+        'logs|跟踪 API 日志'
+        'deploy|部署当前目录的代码'
+        'deploy --no-cache|部署当前代码（无缓存构建）'
+        'rollback|回滚到上一镜像'
+        'migrate|执行数据库迁移'
+        'restart|重启 API'
+        'stop|停止项目服务'
+        'shell|进入 API 容器'
+        'prune|清理镜像和构建缓存'
+        'help|查看命令帮助'
+        'exit|退出'
+    )
+    local selected=0 count=${#entries[@]} index entry key arrow
+    local -a args
+
+    printf '\n%s 部署菜单（↑/↓ 选择，回车执行，q 退出）\n' "$IMAGE_NAME"
+    while true; do
+        for index in "${!entries[@]}"; do
+            entry=${entries[index]}
+            if (( index == selected )); then
+                printf '  > %s\n' "${entry#*|}"
+            else
+                printf '    %s\n' "${entry#*|}"
+            fi
+        done
+
+        IFS= read -rsn1 key || return 0
+        case "$key" in
+            $'\e')
+                IFS= read -rsN2 -t 1 arrow || return 0
+                case "$arrow" in
+                    '[A'|'OA') selected=$(( (selected + count - 1) % count )) ;;
+                    '[B'|'OB') selected=$(( (selected + 1) % count )) ;;
+                esac
+                ;;
+            '')
+                entry=${entries[selected]}
+                [[ ${entry%%|*} == exit ]] && return 0
+                read -r -a args <<< "${entry%%|*}"
+                exec bash "$PROJECT_DIR/deploy.sh" "${args[@]}"
+                ;;
+            q|Q) return 0 ;;
+        esac
+        printf '\033[%dA' "$count"
+    done
+}
+
 usage() {
     sed -n '2,16p' "$0" | sed 's/^# \{0,1\}//'
     cat <<EOF
@@ -159,6 +209,10 @@ EOF
 }
 
 # ---------------------------------------------------------------- 入口 ---
+if (( $# == 0 )) && [[ -t 0 && -t 1 ]]; then
+    menu
+    exit 0
+fi
 cmd="${1:-help}"
 shift || true
 case "$cmd" in
