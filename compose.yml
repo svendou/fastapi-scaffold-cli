@@ -12,7 +12,7 @@ name: ${COMPOSE_PROJECT_NAME:-fastapi-app}
 x-app: &app
   image: ${IMAGE_NAME:-fastapi-app}:${IMAGE_TAG:-latest}
   env_file: .env
-  environment:
+  environment: &app-environment
     APP__ENV: prod
   extra_hosts:
     - "host.docker.internal:host-gateway"
@@ -38,7 +38,7 @@ services:
       dockerfile: Dockerfile
     restart: unless-stopped
     environment:
-      APP__ENV: prod
+      <<: *app-environment
       SERVER__WORKERS: ${API_WORKERS:-2}
       # 容器网络内的请求来自 Docker 网关，信任其转发的客户端 IP（前面还有 Nginx 时改成 Nginx 地址）
       SERVER__FORWARDED_ALLOW_IPS: "*"
