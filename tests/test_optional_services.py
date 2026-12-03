@@ -102,13 +102,9 @@ def test_migrate_entrypoint_skips_unless_allowed(monkeypatch, capsys) -> None:
     assert calls == []
 
     url = SecretStr("sqlite+aiosqlite:///./x.db")
-    use(enabled=True, url=url)  # 启用了，但 migrate_on_deploy=false
+    use(enabled=True, url=url, migrate_on_deploy=True)  # 旧配置已开启自动迁移
     assert migrate.main([]) == 0
     assert calls == []
-    assert "migrate_on_deploy=false" in capsys.readouterr().out
+    assert "已跳过数据库迁移" in capsys.readouterr().out
     assert migrate.main(["--force"]) == 0  # 手动 ./deploy.sh migrate
     assert calls == ["head"]
-
-    use(enabled=True, url=url, migrate_on_deploy=True)
-    assert migrate.main([]) == 0
-    assert calls == ["head", "head"]

@@ -75,9 +75,6 @@ class DatabaseSettings(BaseModel):
     # 开关在 config.toml；地址含密码，在 .env 的 DATABASE__URL 中填写，
     # 例：postgresql+asyncpg://user:password@host:5432/dbname
     url: SecretStr | None = None
-    # 部署时（deploy.sh）是否自动执行迁移。默认关闭：连接已有的线上库时不会被改动表结构；
-    # 表结构由本项目的 alembic 管理时再开启。应用启动本身从不建表
-    migrate_on_deploy: bool = False
     pool_size: int = 10
     max_overflow: int = 20
     pool_timeout: float = 30

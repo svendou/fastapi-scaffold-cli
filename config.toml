@@ -38,7 +38,6 @@ max_keepalive_connections = 20
 #      并在 .env 中填写 DATABASE__URL（连接地址含密码，不写在这里）
 [database]
 enabled = false
-migrate_on_deploy = false         # 部署时是否自动迁移；连接已有的线上库时保持 false，表结构由本项目管理时改为 true
 pool_size = 10
 max_overflow = 20
 pool_timeout = 30

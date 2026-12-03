@@ -2,7 +2,7 @@
 # =============================================================================
 # deploy.sh — 单机 Docker Compose 部署工具（在 Linux 服务器上运行）
 #   ./deploy.sh                      打开交互菜单，用 ↑/↓ 选择，回车执行
-#   ./deploy.sh deploy [--no-cache]   从当前目录构建 → 按配置迁移 → 替换容器 → 就绪检查
+#   ./deploy.sh deploy [--no-cache]   从当前目录构建 → 替换容器 → 就绪检查
 #   ./deploy.sh rollback              回滚到上一次成功部署的镜像
 #   ./deploy.sh migrate               手动执行数据库迁移（使用当前镜像；未启用数据库时跳过）
 #   ./deploy.sh mirror [HTTPS地址]    配置本机 Docker Hub 加速，默认使用 DaoCloud
@@ -11,8 +11,7 @@
 # 设计要点
 #   1. 只部署应用本身。数据库 / Redis 由你自行提供：在 config.toml 中开启，在 .env 中填写连接地址；
 #      本脚本不部署、不备份它们
-#   2. 部署时只有 database.migrate_on_deploy=true 才自动迁移（默认不动表结构，适合连接已有的线上库）；
-#      迁移在切换流量之前、用新镜像以一次性容器执行，失败则旧版本继续服务
+#   2. 数据库开启后由维护者管理表结构，使用 migrate 命令手动执行当前镜像中的迁移
 #   3. 每次成功部署把镜像额外打上 :previous 与 :<git sha> 标签，回滚只需重新打标签
 #   4. 迁移必须向后兼容（先加后删），否则镜像回滚后旧代码可能不可用；迁移前请自行备份数据库
 # =============================================================================
@@ -81,10 +80,8 @@ git_rev()      { git rev-parse --short HEAD 2>/dev/null || date +%Y%m%d%H%M%S; }
 
 # ---------------------------------------------------------------- 数据库迁移 ---
 run_migrations() {
-    # 部署时：python -m src.migrate 自行判断（未启用数据库或 migrate_on_deploy=false 时跳过并成功退出）
-    # 手动 ./deploy.sh migrate：加 --force，只要启用了数据库就执行
-    log "数据库迁移（一次性容器：python -m src.migrate $*）"
-    compose --profile tools run --rm --no-deps migrate python -m src.migrate "$@"
+    log "手动执行数据库迁移"
+    compose --profile tools run --rm --no-deps migrate python -m src.migrate --force
 }
 
 # ---------------------------------------------------------------- 部署 ---
@@ -105,7 +102,7 @@ deploy() {
     rev=$(git_rev)
     candidate="$IMAGE_NAME:$rev"
 
-    step "1/4 构建镜像 $candidate"
+    step "1/3 构建镜像 $candidate"
     if [[ ${1:-} == --no-cache ]]; then
         IMAGE_TAG="$rev" compose build --pull --no-cache api
     else
@@ -113,12 +110,7 @@ deploy() {
     fi
     image_exists "$candidate" || die "构建产物 $candidate 不存在"
 
-    step "2/4 数据库迁移"
-    if ! IMAGE_TAG="$rev" run_migrations; then
-        die "迁移失败，旧版本未受影响、仍在运行。修复后重新部署"
-    fi
-
-    step "3/4 切换到新版本"
+    step "2/3 切换到新版本"
     # 记录当前正在运行的镜像，作为回滚目标
     if image_exists "$IMAGE_NAME:latest"; then
         docker tag "$IMAGE_NAME:latest" "$IMAGE_NAME:previous"
@@ -134,7 +126,7 @@ deploy() {
         die "部署失败，且没有可回滚的版本"
     fi
 
-    step "4/4 就绪检查"
+    step "3/3 就绪检查"
     compose exec -T api python -m src.healthcheck --ready \
         || warn "就绪检查未通过（已启用的数据库 / Redis 连接异常），请检查日志与 .env 中的连接地址"
     compose ps
@@ -328,7 +320,7 @@ menu() {
 }
 
 usage() {
-    sed -n '2,17p' "$0" | sed 's/^# \{0,1\}//'
+    sed -n '2,16p' "$0" | sed 's/^# \{0,1\}//'
     cat <<EOF
 
 可调环境变量：COMPOSE_FILE IMAGE_NAME WAIT_TIMEOUT MIN_FREE_GB
@@ -345,7 +337,7 @@ shift || true
 case "$cmd" in
     deploy)   deploy "$@" ;;
     rollback) rollback ;;
-    migrate)  preflight; acquire_lock; run_migrations --force ;;
+    migrate)  preflight; acquire_lock; run_migrations ;;
     status)   compose ps ;;
     logs)     compose logs --tail "${2:-200}" -f "${1:-api}" ;;
     restart)  preflight; acquire_lock; compose restart "${1:-api}" ;;

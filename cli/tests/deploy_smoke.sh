@@ -25,15 +25,17 @@ chmod +x bin/docker
 export CALLS="$work/calls" PATH="$work/bin:$PATH" MIN_FREE_GB=0
 run() { : > "$CALLS"; "$BASH" ./deploy.sh "$@" >log 2>&1; }
 
-run deploy
+DATABASE__ENABLED=true DATABASE__MIGRATE_ON_DEPLOY=true run deploy
+if grep -q migrate "$CALLS"; then exit 1; fi
 grep -Fxq 'compose -f compose.yml build api' "$CALLS"
 grep -Eq '^image inspect registry.test:5000/orders:[0-9a-f]+$' "$CALLS"
 run deploy --no-cache
+if grep -q migrate "$CALLS"; then exit 1; fi
 grep -Fxq 'compose -f compose.yml build --pull --no-cache api' "$CALLS"
 if FAIL_MATCH='build api' run deploy; then exit 1; fi
 if grep -q 'run --rm' "$CALLS"; then exit 1; fi
-if FAIL_MATCH='run --rm' run deploy; then exit 1; fi
-if grep -q 'compose -f compose.yml up ' "$CALLS"; then exit 1; fi
+run migrate
+grep -Fxq 'compose -f compose.yml --profile tools run --rm --no-deps migrate python -m src.migrate --force' "$CALLS"
 if FAIL_MATCH='up -d' run deploy; then exit 1; fi
 grep -Fxq 'tag registry.test:5000/orders:previous registry.test:5000/orders:latest' "$CALLS"
 if FAIL_MATCH='tag ' run rollback; then exit 1; fi

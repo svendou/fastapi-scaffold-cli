@@ -1,6 +1,6 @@
 # 部署编排：只部署应用本身，不部署数据库 / Redis。
 #   api      Web 服务（默认部署）
-#   migrate  一次性数据库迁移，由 deploy.sh 在切换新版本前执行；未启用数据库时自动跳过
+#   migrate  供 ./deploy.sh migrate 手动运行的一次性容器
 #
 # 数据库与 Redis 由你自行提供：开关在 config.toml 的 [database] / [redis] enabled，
 # 连接地址在 .env 的 DATABASE__URL / REDIS__URL（通过下面的 env_file 传给容器）。

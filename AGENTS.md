@@ -251,7 +251,7 @@ AI 按下面的顺序做（删除不可逆，**必须先让用户确认**）：
 - 开关打开但没填地址，启动时直接报错，不会带着错误配置运行
 - 分工：`config.toml` 只放开关与不敏感的参数（可提交 git）；连接地址含账号密码，只放 `.env`（不提交 git）
 - 数据库未开启时，依赖数据库的接口（业务模块）返回 503 `FEATURE_DISABLED`，并在消息中说明如何开启
-- 迁移：部署时只有 `database.migrate_on_deploy = true` 才自动执行（默认 `false`，连接已有的线上库时不会改动表结构）；需要时手动执行，见第 9 节
+- 迁移由维护者手动执行，见第 9 节。
 - AI 不要替用户启动、创建或部署数据库 / Redis，也不要往 compose 里加数据库服务；只修改连接配置
 
 **事务**：使用数据库的请求按需注入 `UnitOfWork`。仓储可 `flush`，由用例显式 `await uow.commit()`；未提交的修改随会话关闭回滚。`commit()` 会将捕获的完整性约束错误转换为 `ConflictError`，提前 `flush` 时出现的约束错误由仓储按业务处理。
@@ -339,11 +339,11 @@ reply = await llm.chat(messages, model_name="gpt")
 只在启用了数据库、且**表结构由本项目管理**时才需要；连接已有的库、表结构由别处维护时，不要执行迁移。
 
 - 本地建表 / 升级：`uv run alembic upgrade head`（使用 `.env` 中的 `DATABASE__URL`；也可用 `-x url=...` 临时指定）
-- 部署：`config.toml` 设 `[database] migrate_on_deploy = true` 后，`./deploy.sh deploy` 会在切换新版本前自动迁移；保持 `false` 时只能用 `./deploy.sh migrate` 手动执行
+- 服务器上由维护者选择迁移时间，运行 `./deploy.sh migrate` 使用当前镜像中的迁移。若新代码启动前需要新表结构，应先从含该迁移的版本手动执行 Alembic，再切换应用。
 - **迁移前请自行备份数据库**，部署脚本不会备份
 - 迁移文件只用 `alembic revision --autogenerate` 生成，再人工检查
 - `uv run alembic check` 用于确认模型与迁移一致
-- **迁移必须向后兼容（先加后删）**：部署时先迁移再切换版本，失败会回滚到旧镜像，旧代码必须能在新表结构上运行。删字段分两次发布：先停止使用，再删除
+- **迁移必须向后兼容（先加后删）**：应用可能回滚到旧镜像，旧代码必须能在新表结构上运行。删字段分两次发布：先停止使用，再删除
 - 约束命名由 `infra/db/base.py` 的 `NAMING_CONVENTION` 统一生成，不要手写约束名
 
 ---
@@ -354,7 +354,7 @@ reply = await llm.chat(messages, model_name="gpt")
 
 ```bash
 ./deploy.sh                    # 在 SSH 终端用 ↑/↓ 选择操作，回车执行，q 退出
-./deploy.sh deploy             # 构建 → 按配置迁移 → 切换 → 检查
+./deploy.sh deploy             # 构建 → 切换 → 检查
 ./deploy.sh deploy --no-cache  # 拉取最新基础镜像全量构建
 ./deploy.sh mirror             # 配置本机 Docker Hub 镜像加速，回车使用 DaoCloud
 ./deploy.sh rollback           # 回滚到上一个版本（镜像标签 :previous）
