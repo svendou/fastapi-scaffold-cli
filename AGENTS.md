@@ -14,7 +14,7 @@
 | FastAPI 官方 SKILL | https://github.com/fastapi/fastapi/blob/master/fastapi/.agents/skills/fastapi/SKILL.md |
 | Python Patterns SKILL | https://github.com/affaan-m/ECC/blob/main/skills/python-patterns/SKILL.md |
 
-与上游的有意偏离：官方 skill 推荐 SQLModel，本项目使用 **SQLAlchemy 2.0**。原因是大型项目需要 ORM 模型、领域实体、DTO 三者解耦，SQLModel 把它们合成一个类，不利于分层。
+上游 FastAPI 规范推荐 SQLModel，本项目使用 **SQLAlchemy 2.0** 实现持久化。ORM 模型、应用层 DTO 和按需建立的领域模型各自按职责定义，选型见第 1 节。
 
 ---
 
@@ -32,19 +32,32 @@
         config（配置 · 日志）：任何层都可依赖，自身不依赖其他层
 ```
 
+箭头表示允许的依赖方向。查询、采集或聚合模块可以通过用例、端口和适配器返回查询 DTO。是否引入领域模型取决于业务规则，是否引入仓储取决于持久化需求。
+
 | 层 | 可以依赖 | 禁止 |
 |----|---------|------|
 | `domain` | 标准库 | 任何框架、ORM、其他层 |
 | `application` | domain、pydantic、loguru、config | fastapi、sqlalchemy、redis、httpx、infra |
-| `infra` | application（ports / errors）、domain、config | api |
+| `infra` | application（ports / DTO / errors）、domain、config | api |
 | `api` | 以上全部 | 在路由里写业务规则、直接用 Session |
 
 核心规则：
 
 1. **业务层只认端口**：`application/ports/` 用 Protocol 声明仓储、工作单元、LLM 等能力，`infra` 实现，`api/dependencies.py` 装配。
-2. **ORM 模型不出 infra**：仓储将 ORM 查询结果转为领域实体，再交给应用层。DTO 定义接口和用例的数据结构。
+2. **ORM 模型不出 infra**：仓储按应用层端口的约定返回查询 DTO 或领域模型，ORM 对象仅在基础设施层使用。
 3. **不用全局单例**：所有共享资源在 `api/lifespan.py` 中创建，挂在 `app.state`，经 `XxxDep` 注入。
 4. **每个包的 `__init__.py` 必须用 docstring 写明职责与禁止事项**，新建包时同样要写。
+
+**模型归属与选择**
+
+| 模型职责 | 位置 | 选择依据 |
+|----------|------|----------|
+| 请求、响应和查询结果 | `application/dto/` | 通常用 Pydantic 校验字段并序列化。只读用例可以直接返回查询 DTO。 |
+| 上游原始响应 | `infra/adapters/` | 外部字段或协议需要映射时，在适配器内解析，并转换为端口约定的类型。 |
+| 领域实体和值对象 | `domain/` | 当业务需要维护身份、生命周期、状态约束或领域运算时建立，只依赖标准库。 |
+| 数据表映射 | `infra/db/models/` | 用 SQLAlchemy 描述列、关联和数据库约束。 |
+
+端口可以引用应用层 DTO，适配器可以直接构造它。数据结构一致且职责相同时复用同一类型。例如，仓储可以直接返回订单列表的查询 DTO，订单状态流转等业务规则则由领域模型维护。
 
 ---
 
@@ -56,7 +69,7 @@ fastapi-app/
 │   ├── main.py                 # create_app() 装配 + main() 按配置启动 uvicorn
 │   ├── healthcheck.py          # 容器健康检查：python -m src.healthcheck [--ready]
 │   ├── config/                 # settings.py（分层配置）· logging.py（loguru + request_id）
-│   ├── domain/entities/        # 领域实体（dataclass），add --db 创建骨架
+│   ├── domain/entities/        # 按需实现领域实体（dataclass），add --db 创建骨架
 │   ├── application/
 │   │   ├── errors.py           # AppError 体系（不含 HTTP 状态码）
 │   │   ├── ports/              # repositories/（工作单元和模块仓储协议）· services.py（LLM）
@@ -169,9 +182,9 @@ RequestContextMiddleware   生成/透传 X-Request-ID，访问日志，未捕获
 
 `add` 和 `remove` 均支持 `--diff`，该选项只预览格式化前的代码、注册和清单差异。新增模块在 `.scaffold/modules.toml` 记录模板类型、版本、模块文件和路由前缀。删除时结合清单与注册锚点检查。没有清单记录的旧模块沿用原有识别方式。
 
-1. 按需实现 DTO、用例、端口、适配器和测试，并装配依赖。按接口场景实现登录、权限和其他业务规则。
+1. 按第 1 节“模型归属与选择”确定所需类型，再实现用例、端口、适配器和测试，装配依赖。按接口场景实现登录、权限和其他业务规则。
 2. 为新增接口补齐 OpenAPI 文档（见下方约定）。
-3. 数据库模块按业务实现领域实体、ORM 模型和仓储方法，同时补齐仓储协议的方法签名。只读查询直接调用仓储，写操作由用例决定何时 `await uow.commit()`。定义并注册 ORM 模型后，再按第 9 节生成并检查迁移。
+3. 数据库模块按业务实现 ORM 模型和仓储方法，同时补齐仓储协议的方法签名。只读查询直接调用仓储，写操作由用例决定何时 `await uow.commit()`。定义并注册 ORM 模型后，再按第 9 节生成并检查迁移。
 
 以下手工装配示例适用于 `--template minimal` 生成的无数据库模块。为 `add orders` 接入 HTTP 服务时，在 `src/api/dependencies.py` 注入应用生命周期管理的共享客户端。
 
