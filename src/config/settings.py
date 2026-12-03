@@ -169,7 +169,7 @@ class Settings(BaseSettings):
         )
 
     @model_validator(mode="after")
-    def _check_production_safety(self) -> Self:
+    def _check_service_connections(self) -> Self:
         # 开关打开就必须给出连接地址，避免带着占位地址启动后才在请求时报错
         if self.database.enabled:
             url = self.database.url
@@ -184,8 +184,6 @@ class Settings(BaseSettings):
                 "redis.enabled=true 时必须配置 Redis 地址：在 .env 中填写 REDIS__URL，"
                 "如 redis://:password@host:6379/0"
             )
-        if self.app.env == "prod" and "*" in self.cors_origins:
-            raise ValueError("生产环境 cors_origins 不允许使用 *")
         return self
 
 

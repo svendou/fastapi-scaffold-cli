@@ -51,6 +51,7 @@ def test_generate_project(tmp_path: Path) -> None:
     env = (target / ".env").read_text(encoding="utf-8")
     assert not (target / ".env.example").exists()
     assert "APP__ENV=dev" in env
+    assert """CORS_ORIGINS='["*"]'""" in env.splitlines()
     assert "AUTH__" not in env  # 骨架不含登录，也就没有登录密钥
     # 模板中的 LF 换行被保留
     assert b"\r\n" not in (target / "deploy.sh").read_bytes()

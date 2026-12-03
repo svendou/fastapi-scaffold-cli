@@ -1,7 +1,8 @@
 import os
+from pathlib import Path
 
 import pytest
-from pydantic import ValidationError
+from httpx import ASGITransport, AsyncClient
 
 from src.config.settings import AppSettings, Settings
 from src.main import create_app
@@ -25,13 +26,27 @@ def test_env_overrides_toml(monkeypatch: pytest.MonkeyPatch) -> None:
     assert settings.server.host == "0.0.0.0"
 
 
-def test_prod_rejects_wildcard_cors() -> None:
-    with pytest.raises(ValidationError, match="cors_origins"):
-        Settings(_env_file=None, app=AppSettings(env="prod"), cors_origins=["*"])
-    Settings(
-        _env_file=None,
-        app=AppSettings(env="prod"),
-        cors_origins=["https://example.com"],
+@pytest.mark.parametrize("wildcard", [True, False])
+async def test_prod_cors_from_dotenv(tmp_path: Path, wildcard: bool) -> None:
+    origin = "https://app.example.com"
+    allowed_origin = "*" if wildcard else origin
+    env_file = tmp_path / ".env"
+    env_file.write_text(
+        f"""APP__ENV=prod\nCORS_ORIGINS='["{allowed_origin}"]'\n""", encoding="utf-8"
+    )
+    settings = Settings(_env_file=env_file)
+    assert settings.app.env == "prod"
+    assert settings.cors_origins == [allowed_origin]
+    transport = ASGITransport(app=create_app(settings))
+    async with AsyncClient(transport=transport, base_url="http://test") as client:
+        response = await client.options(
+            "/health/live",
+            headers={"Origin": origin, "Access-Control-Request-Method": "GET"},
+        )
+    assert response.status_code == 200
+    assert response.headers["access-control-allow-origin"] == allowed_origin
+    assert response.headers.get("access-control-allow-credentials") == (
+        None if wildcard else "true"
     )
 
 

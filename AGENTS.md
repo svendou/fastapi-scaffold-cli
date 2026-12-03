@@ -298,7 +298,9 @@ reply = await llm.chat(messages, model_name="gpt")
 - 错误：开启时至少要配置一个模型，否则启动校验失败。名称不存在 → `InvalidInputError`（提示里列出已配置的模型）；调用时缺少密钥 → `FeatureDisabledError`（提示要设置的变量名）；
   调用失败 → `IntegrationError`
 
-**配置**：优先级 `环境变量 > .env > config.toml > 代码默认值`；嵌套用双下划线（`SERVER__PORT`）。密钥只放 `.env`，类型用 `SecretStr`。`APP__ENV=prod` 时禁止 CORS `*`，关闭 `/docs` 和 `/openapi.json`。
+**配置**：优先级 `环境变量 > .env > config.toml > 代码默认值`；嵌套用双下划线（`SERVER__PORT`）。密钥只放 `.env`，类型用 `SecretStr`。`APP__ENV=prod` 时关闭 `/docs` 和 `/openapi.json`。
+
+新项目的 `.env` 默认写入 `CORS_ORIGINS='["*"]'`。所有环境均允许任意来源，使用通配符时关闭跨域凭证。需要跨域携带 Cookie 时，将其改成明确的前端来源，例如 `CORS_ORIGINS='["https://app.example.com"]'`。
 
 **日志**：只用 `from loguru import logger`，参数用 `{}` 占位而非 f-string；request_id 自动附加；禁止打印密钥、令牌、密码。
 
