@@ -35,6 +35,7 @@ jobs:
           enable-cache: true
       - run: uv sync --locked
       - run: uv run pytest
+      - run: bash cli/tests/deploy_smoke.sh
 
   migrations:
     name: migrations (upgrade / drift check / downgrade)

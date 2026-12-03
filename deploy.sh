@@ -24,11 +24,9 @@ readonly PROJECT_DIR="$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)"
 cd "$PROJECT_DIR"
 
 readonly COMPOSE_FILE="${COMPOSE_FILE:-compose.yml}"
-readonly IMAGE_NAME="${IMAGE_NAME:-fastapi-app}"
 readonly WAIT_TIMEOUT="${WAIT_TIMEOUT:-180}"
 readonly MIN_FREE_GB="${MIN_FREE_GB:-3}"
 readonly LOCK_FILE="$PROJECT_DIR/.deploy.lock"
-export IMAGE_NAME
 
 # ---------------------------------------------------------------- 输出工具 ---
 if [[ -t 1 ]]; then C_G=$'\033[32m' C_Y=$'\033[33m' C_R=$'\033[31m' C_B=$'\033[1;36m' C_0=$'\033[0m'
@@ -50,8 +48,11 @@ preflight() {
     [[ -f .env ]] || die "缺少 .env：请在项目根目录创建 .env，并填写当前部署环境的配置"
     compose config --quiet || die "compose 配置校验失败"
     [[ "$WAIT_TIMEOUT" =~ ^[1-9][0-9]*$ ]] || die "WAIT_TIMEOUT 必须是正整数"
+}
 
+check_build_space() {
     local free_gb
+    [[ "$MIN_FREE_GB" =~ ^(0|[1-9][0-9]*)$ ]] || die "MIN_FREE_GB 必须是非负整数"
     free_gb=$(df -Pk "$PROJECT_DIR" | awk 'NR==2 {print int($4/1024/1024)}')
     (( free_gb >= MIN_FREE_GB )) || die "磁盘剩余 ${free_gb}GB，低于 ${MIN_FREE_GB}GB，请先执行 ./deploy.sh prune"
 }
@@ -64,6 +65,15 @@ acquire_lock() {
         mkdir "$LOCK_FILE.d" 2>/dev/null || die "已有部署正在进行（如确认无进程，删除 $LOCK_FILE.d）"
         trap 'rmdir "$LOCK_FILE.d" 2>/dev/null || true' EXIT
     fi
+}
+
+# 从该项目的 Compose 配置读取镜像名，支持 .env 和带端口的私有仓库。
+resolve_image_name() {
+    local image
+    image=$(IMAGE_TAG=latest compose config --images api) || die "无法读取 api 镜像配置"
+    [[ $image == *:latest && $image != *$'\n'* ]] || die "api.image 需要使用 IMAGE_TAG 作为标签"
+    IMAGE_NAME=${image%:latest}
+    export IMAGE_NAME
 }
 
 image_exists() { docker image inspect "$1" >/dev/null 2>&1; }
@@ -79,25 +89,28 @@ run_migrations() {
 
 # ---------------------------------------------------------------- 部署 ---
 switch_to() {
-    # 把指定镜像设为 :latest 并滚动替换应用容器，等待健康检查通过
+    # 切换以 Compose 健康检查结果为准。
     local image="$1"
-    docker tag "$image" "$IMAGE_NAME:latest"
-    compose up -d --no-build --pull never --remove-orphans \
+    docker tag "$image" "$IMAGE_NAME:latest" || return 1
+    IMAGE_TAG=latest compose up -d --no-build --pull never --remove-orphans \
         --wait --wait-timeout "$WAIT_TIMEOUT" api
 }
 
 deploy() {
-    local build_args=()
-    [[ "${1:-}" == "--no-cache" ]] && build_args=(--pull --no-cache)
-
     preflight
+    check_build_space
+    resolve_image_name
     acquire_lock
     local started=$SECONDS rev candidate
     rev=$(git_rev)
     candidate="$IMAGE_NAME:$rev"
 
     step "1/4 构建镜像 $candidate"
-    IMAGE_TAG="$rev" compose build "${build_args[@]}" api
+    if [[ ${1:-} == --no-cache ]]; then
+        IMAGE_TAG="$rev" compose build --pull --no-cache api
+    else
+        IMAGE_TAG="$rev" compose build api
+    fi
     image_exists "$candidate" || die "构建产物 $candidate 不存在"
 
     step "2/4 数据库迁移"
@@ -130,6 +143,7 @@ deploy() {
 
 rollback() {
     preflight
+    resolve_image_name
     acquire_lock
     image_exists "$IMAGE_NAME:previous" || die "没有 $IMAGE_NAME:previous，无法回滚"
     local current
@@ -143,12 +157,47 @@ rollback() {
 }
 
 prune() {
+    resolve_image_name
+    acquire_lock
     log "清理悬空镜像与构建缓存（保留 latest / previous 及最近的 sha 标签）"
     docker image prune -f
     docker builder prune -f --filter 'until=168h'
     docker image ls "$IMAGE_NAME" --format '{{.Tag}}' \
-        | grep -Ev '^(latest|previous)$' | tail -n +6 \
-        | xargs -r -I{} docker image rm "$IMAGE_NAME:{}" || true
+        | awk '$0 != "latest" && $0 != "previous" && $0 != "<none>" { if (++n > 5) print }' \
+        | xargs -r -I{} docker image rm "$IMAGE_NAME:{}"
+}
+
+# 只调整镜像源顺序，其余设置按原值写出。
+write_mirror_config() {
+    local mirror=$1 source=$2
+    if [[ ! -e $source ]]; then
+        printf '{"registry-mirrors":["%s"]}\n' "$mirror"
+    elif command -v python3 >/dev/null || command -v python >/dev/null; then
+        local python
+        python=$(command -v python3 || command -v python)
+        "$python" - "$mirror" "$source" <<'PYTHON'
+import json
+import sys
+
+mirror, source = sys.argv[1:]
+with open(source) as stream:
+    config = json.load(stream)
+mirrors = config.get("registry-mirrors", [])
+if not isinstance(mirrors, list):
+    sys.exit("registry-mirrors must be a list")
+config["registry-mirrors"] = [mirror] + [url for url in mirrors if url.rstrip("/") != mirror]
+json.dump(config, sys.stdout, indent=2)
+sys.stdout.write("\n")
+PYTHON
+    elif command -v jq >/dev/null; then
+        jq -e --arg mirror "$mirror" '
+            if type != "object" then error("daemon.json 必须是 JSON 对象") else . end
+            | .["registry-mirrors"] |= ([$mirror] + ((. // []) | map(select(rtrimstr("/") != $mirror))))
+        ' "$source"
+    else
+        warn "合并已有的 daemon.json 需要 Python 或 jq"
+        return 1
+    fi
 }
 
 configure_mirror() (
@@ -167,11 +216,11 @@ configure_mirror() (
     fi
 
     local tool config=/etc/docker/daemon.json work
-    for tool in jq dockerd docker systemctl flock; do
+    for tool in dockerd docker systemctl flock; do
         command -v "$tool" >/dev/null || die "配置 Docker 镜像源需要 $tool"
     done
     systemctl is-active --quiet docker || die "需要本机运行中的 docker.service"
-    [[ $(systemctl show -p CanReload --value docker) == yes ]] || die "本机 docker.service 不支持热加载"
+    [[ $(systemctl show -p CanReload docker) == CanReload=yes ]] || die "本机 docker.service 不支持热加载"
 
     config=$(realpath -m "$config")
     local dir
@@ -200,26 +249,23 @@ configure_mirror() (
     if [[ -e $config ]]; then
         cp -p -- "$config" "$work/original"
         cp -p -- "$config" "$work/daemon.json"
-    else
-        printf '{}\n' > "$work/daemon.json"
     fi
 
-    # 只调整拉取顺序，保留其他镜像源及 daemon 的全部设置。
-    local updated
-    updated=$(jq -e --arg mirror "$mirror" '
-        if type != "object" then error("daemon.json 必须是 JSON 对象") else . end
-        | .["registry-mirrors"] |= ([$mirror] + ((. // []) | map(select(rtrimstr("/") != $mirror))))
-    ' "$work/daemon.json") || die "无法解析 Docker 配置，请检查 $config"
-    printf '%s\n' "$updated" > "$work/daemon.json"
-    dockerd --validate --config-file "$work/daemon.json" || die "Docker 配置校验失败"
+    write_mirror_config "$mirror" "$work/original" > "$work/daemon.json" || die "无法合并 $config，原配置已保留"
+    local daemon_help
+    daemon_help=$(dockerd --help)
+    if [[ $daemon_help == *--validate* ]]; then
+        dockerd --validate --config-file "$work/daemon.json" || die "Docker 配置校验失败"
+    fi
 
     pending=1
     mv -fT -- "$work/daemon.json" "$config"
     if systemctl reload docker; then
-        local attempt
+        local attempt active_mirror
         for attempt in {1..10}; do
-            if docker --host unix:///var/run/docker.sock info --format '{{json .RegistryConfig.Mirrors}}' |
-                jq -e --arg mirror "$mirror" '(.[0] // "") | rtrimstr("/") == $mirror' >/dev/null; then
+            if active_mirror=$(docker --host unix:///var/run/docker.sock info \
+                --format '{{with .RegistryConfig.Mirrors}}{{index . 0}}{{end}}') &&
+                [[ ${active_mirror%/} == "$mirror" ]]; then
                 pending=0
                 log "Docker Hub 首选镜像源已生效：$mirror"
                 return 0
@@ -305,7 +351,7 @@ case "$cmd" in
     restart)  preflight; acquire_lock; compose restart "${1:-api}" ;;
     stop)     acquire_lock; compose stop ;;
     shell)    compose exec "${1:-api}" sh ;;
-    mirror)   configure_mirror "$@" ;;
+    mirror)   trap - ERR; configure_mirror "$@" ;;
     prune)    prune ;;
     help|-h|--help) usage ;;
     *) usage >&2; exit 2 ;;
