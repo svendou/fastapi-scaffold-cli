@@ -36,7 +36,7 @@
 
 | 层 | 可以依赖 | 禁止 |
 |----|---------|------|
-| `domain` | 标准库 | 任何框架、ORM、其他层 |
+| `domain` | 仅标准库，所需的外部数据由应用层通过端口获取后传入 | 依赖框架、ORM 或其他层，执行网络、数据库或文件 I/O |
 | `application` | domain、pydantic、loguru、config | fastapi、sqlalchemy、redis、httpx、infra |
 | `infra` | application（ports / DTO / errors）、domain、config | api |
 | `api` | 以上全部 | 在路由里写业务规则、直接用 Session |
