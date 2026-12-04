@@ -45,9 +45,12 @@
 
 1. **业务层只认端口**：`application/ports/` 用 Protocol 声明仓储、工作单元、LLM 等能力，`infra` 实现，`api/dependencies.py` 装配。
 2. **ORM 模型不出 infra**：仓储按应用层端口的约定返回查询 DTO 或领域模型，ORM 对象仅在基础设施层使用。
-3. **不用全局单例**：所有共享资源在 `api/lifespan.py` 中创建，挂在 `app.state`，经 `XxxDep` 注入。
-   在 `lifespan` 新增业务初始化时，在代码块旁或初始化函数的 docstring 中写明为哪项业务准备什么资源、为什么在启动时准备。例如，启用 LLM 后，启动时创建共享适配器和 HTTP 客户端，具体模型在首次调用时初始化。
-   有开关、顺序依赖或资源需要释放时，说明启用条件、顺序原因或由谁释放。每个 worker 都会执行自己的 `lifespan`。若启动逻辑有外部副作用（如启动定时任务），写清预期执行范围。若允许初始化失败后继续启动，说明受影响的功能。
+3. **按生命周期装配依赖。**
+
+   - **跨请求复用的资源**由 `api/lifespan.py` 创建并在应用关闭时释放，例如数据库引擎、Redis 客户端和 HTTP 连接池。资源挂在 `app.state`，通过依赖注入使用，避免模块级全局单例。新增初始化逻辑时，在代码旁或函数的 docstring 中写明资源用途，以及适用的启用条件、顺序依赖和清理方式。
+   - **轻量适配器和无状态用例**默认由 `api/dependencies.py` 按请求装配。例如，上游适配器在构造时接收共享 HTTP 客户端和上游地址，在业务调用其方法时才发起请求。
+   - **启动预热**按业务需要引入。登录、预查询或加载数据通常可以推迟到首次使用。例如，LLM 适配器在启动时创建，具体模型在首次调用时初始化。需要提前执行时，说明原因及失败对启动或相关功能的影响。每个 worker 都会执行自己的 `lifespan`，有外部副作用的操作应写明是每个 worker 各执行一次，还是整个部署只应执行一次。
+
 4. **每个包的 `__init__.py` 必须用 docstring 写明职责与禁止事项**，新建包时同样要写。
 
 **模型归属与选择**
@@ -248,7 +251,7 @@ AI 按下面的顺序做（删除不可逆，**必须先让用户确认**）：
 **数据库与 Redis**：默认都不使用（`config.toml` 中 `enabled = false`），关闭时应用完全不连接它们、也不需要填写地址。项目**只负责连接和使用**：不创建、不启动数据库，应用启动时也不建表；库和表由使用者准备与管理。
 - 开启数据库：在 `config.toml` 的 `[database]` 中设置 `enabled = true`，在 `.env` 中填写 `DATABASE__URL`。PostgreSQL 用 `postgresql+asyncpg://user:password@host:5432/dbname`，MySQL 用 `mysql+aiomysql://user:password@host:3306/dbname?charset=utf8mb4`；写成不带异步驱动的地址（如 `mysql://`）时启动即报错并给出正确写法
 - 开启 Redis：在 `config.toml` 的 `[redis]` 中设置 `enabled = true`，在 `.env` 中填写 `REDIS__URL`。未开启时应用不创建 Redis 客户端；需要用到时注入 `RedisDep`，未开启会返回 503
-- 开关打开但没填地址，启动时直接报错，不会带着错误配置运行
+- 已启用的数据库或 Redis 缺少连接地址时，启动校验失败，并提示需要填写的配置项。
 - 分工：`config.toml` 只放开关与不敏感的参数（可提交 git）；连接地址含账号密码，只放 `.env`（不提交 git）
 - 数据库未开启时，依赖数据库的接口（业务模块）返回 503 `FEATURE_DISABLED`，并在消息中说明如何开启
 - 迁移由维护者手动执行，见第 9 节。
@@ -260,7 +263,9 @@ AI 按下面的顺序做（删除不可逆，**必须先让用户确认**）：
 
 **阻塞操作**：async 函数内禁止阻塞 I/O 与 CPU 密集计算（如密码哈希、压缩），使用 `anyio.to_thread.run_sync` 或改用 `def` 路由。
 
-**出站 HTTP**：只用注入的 `HttpClientDep`（共享连接池），外部异常转换为 `IntegrationError`。
+**出站 HTTP 默认复用连接池。** 通过 `HttpClientDep` 注入共享客户端，在单次请求中传入上游 URL、鉴权头和超时。需要独立连接池、专用代理或隔离 Cookie 会话时，说明隔离原因，并由 `lifespan` 管理专用客户端。
+
+**可选上游的配置与调用错误。** 某项可选功能缺少上游地址或密钥时，应用仍可启动。调用该功能时抛出 `FeatureDisabledError`，由对应接口返回 503 `FEATURE_DISABLED`。上游请求超时或连接失败时，适配器抛出 `IntegrationError`，接口返回 502 `INTEGRATION_ERROR`。
 
 **大模型（LLM）**：`config.toml` 的 `[llm] enabled` 默认为 `false`。关闭时跳过 LLM 初始化，使用 `LanguageModelDep` 的接口返回 503 `FEATURE_DISABLED`。开启后在应用启动时创建共享适配器，按名称调用模型。
 
