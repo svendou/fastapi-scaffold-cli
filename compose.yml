@@ -36,6 +36,8 @@ services:
     build:
       context: .
       dockerfile: Dockerfile
+      labels:
+        io.fastapi-scaffold.image-name: ${IMAGE_NAME:-fastapi-app}
     restart: unless-stopped
     environment:
       <<: *app-environment

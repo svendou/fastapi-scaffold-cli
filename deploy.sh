@@ -12,7 +12,7 @@
 #   1. 只部署应用本身。数据库 / Redis 由你自行提供：在 config.toml 中开启，在 .env 中填写连接地址；
 #      本脚本不部署、不备份它们
 #   2. 数据库开启后由维护者管理表结构，使用 migrate 命令手动执行当前镜像中的迁移
-#   3. 每次成功部署把镜像额外打上 :previous 与 :<git sha> 标签，回滚只需重新打标签
+#   3. 构建使用临时 :candidate 标签，部署成功后只保留当前 :latest 和上一版 :previous
 #   4. 迁移必须向后兼容（先加后删），否则镜像回滚后旧代码可能不可用；迁移前请自行备份数据库
 # =============================================================================
 
@@ -76,7 +76,17 @@ resolve_image_name() {
 }
 
 image_exists() { docker image inspect "$1" >/dev/null 2>&1; }
-git_rev()      { git rev-parse --short HEAD 2>/dev/null || date +%Y%m%d%H%M%S; }
+
+remove_build_tags() {
+    local tags tag
+    tags=$(docker image ls "$IMAGE_NAME" --format '{{.Tag}}') || return 1
+    while IFS= read -r tag; do
+        # 清理临时标签和旧脚本生成的 Git 提交号或时间戳标签。
+        if [[ $tag == candidate || $tag =~ ^[[:xdigit:]]{4,64}$ ]]; then
+            docker image rm "$IMAGE_NAME:$tag" || warn "未能清理 $IMAGE_NAME:$tag"
+        fi
+    done <<< "$tags"
+}
 
 # ---------------------------------------------------------------- 数据库迁移 ---
 run_migrations() {
@@ -98,39 +108,48 @@ deploy() {
     check_build_space
     resolve_image_name
     acquire_lock
-    local started=$SECONDS rev candidate
-    rev=$(git_rev)
-    candidate="$IMAGE_NAME:$rev"
+    local started=$SECONDS candidate="$IMAGE_NAME:candidate" candidate_id current
+    current=$(docker image inspect -f '{{.Id}}' "$IMAGE_NAME:latest" 2>/dev/null || true)
 
     step "1/3 构建镜像 $candidate"
     if [[ ${1:-} == --no-cache ]]; then
-        IMAGE_TAG="$rev" compose build --pull --no-cache api
+        IMAGE_TAG=candidate compose build --pull --no-cache api
     else
-        IMAGE_TAG="$rev" compose build api
+        IMAGE_TAG=candidate compose build api
     fi
-    image_exists "$candidate" || die "构建产物 $candidate 不存在"
+    candidate_id=$(docker image inspect -f '{{.Id}}' "$candidate") || die "构建产物 $candidate 不存在"
 
     step "2/3 切换到新版本"
-    # 记录当前正在运行的镜像，作为回滚目标
-    if image_exists "$IMAGE_NAME:latest"; then
-        docker tag "$IMAGE_NAME:latest" "$IMAGE_NAME:previous"
-    fi
     if ! switch_to "$candidate"; then
         warn "新版本未通过健康检查，最近日志："
         compose logs --tail 80 api || true
-        if image_exists "$IMAGE_NAME:previous"; then
-            warn "自动回滚到 $IMAGE_NAME:previous"
-            switch_to "$IMAGE_NAME:previous" || die "回滚失败，请人工介入（./deploy.sh logs）"
+        local rollback_image=$current
+        if [[ -z "$rollback_image" ]] && image_exists "$IMAGE_NAME:previous"; then
+            rollback_image="$IMAGE_NAME:previous"
+        fi
+        if [[ -n "$rollback_image" ]]; then
+            warn "自动回滚到部署前的版本"
+            switch_to "$rollback_image" || die "回滚失败，请人工介入（./deploy.sh logs）"
+            docker image rm "$candidate" || warn "未能清理 $candidate"
             die "部署失败，已回滚到上一版本。注意：如果执行过数据库迁移，需确认旧代码兼容新表结构"
         fi
+        if image_exists "$IMAGE_NAME:latest"; then
+            docker image rm "$IMAGE_NAME:latest" || warn "未能移除失败版本的 latest 标签"
+        fi
         die "部署失败，且没有可回滚的版本"
+    fi
+    if [[ -n "$current" && "$current" != "$candidate_id" ]]; then
+        docker tag "$current" "$IMAGE_NAME:previous"
     fi
 
     step "3/3 就绪检查"
     compose exec -T api python -m src.healthcheck --ready \
         || warn "就绪检查未通过（已启用的数据库 / Redis 连接异常），请检查日志与 .env 中的连接地址"
     compose ps
-    log "部署完成：$candidate（耗时 $((SECONDS - started))s）"
+    remove_build_tags || warn "未能读取 $IMAGE_NAME 的构建标签"
+    docker image prune -f --filter "label=io.fastapi-scaffold.image-name=$IMAGE_NAME" \
+        || warn "未能清理 $IMAGE_NAME 的悬空镜像"
+    log "部署完成：$IMAGE_NAME:latest（耗时 $((SECONDS - started))s）"
 }
 
 rollback() {
@@ -151,12 +170,10 @@ rollback() {
 prune() {
     resolve_image_name
     acquire_lock
-    log "清理悬空镜像与构建缓存（保留 latest / previous 及最近的 sha 标签）"
+    log "清理构建标签、悬空镜像与构建缓存（保留 latest / previous）"
+    remove_build_tags
     docker image prune -f
     docker builder prune -f --filter 'until=168h'
-    docker image ls "$IMAGE_NAME" --format '{{.Tag}}' \
-        | awk '$0 != "latest" && $0 != "previous" && $0 != "<none>" { if (++n > 5) print }' \
-        | xargs -r -I{} docker image rm "$IMAGE_NAME:{}"
 }
 
 # 只调整镜像源顺序，其余设置按原值写出。
