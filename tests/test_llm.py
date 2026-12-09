@@ -9,6 +9,7 @@ from httpx import ASGITransport, AsyncClient
 from pydantic import BaseModel, SecretStr, ValidationError
 from pydantic_settings import SettingsConfigDict
 
+from src.api.app import create_app
 from src.api.dependencies import LanguageModelDep
 from src.application.errors import (
     FeatureDisabledError,
@@ -22,7 +23,6 @@ from src.config.settings import (
     Settings,
 )
 from src.infra.adapters.llm import LLMClient
-from src.main import create_app
 
 
 class Summary(BaseModel):

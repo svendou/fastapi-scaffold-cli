@@ -7,8 +7,8 @@ from collections.abc import Iterator
 
 from fastapi.routing import APIRoute
 
+from src.api.app import create_app
 from src.config.settings import Settings
-from src.main import create_app
 
 
 def iter_api_routes(routes) -> Iterator[APIRoute]:

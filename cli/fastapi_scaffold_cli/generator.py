@@ -81,8 +81,6 @@ def _copy_template(template: Path, opts: ProjectOptions) -> int:
     for src in iter_template_files(template):
         relative = src.relative_to(template)
         dest = opts.target / relative
-        if relative == Path(".env.example"):
-            dest = opts.target / ".env"
         dest.parent.mkdir(parents=True, exist_ok=True)
         if relative.parts[0] == "skills":
             shutil.copy(src, dest)
@@ -105,6 +103,11 @@ def _copy_template(template: Path, opts: ProjectOptions) -> int:
             dest.write_text(text, encoding="utf-8", newline="")
         shutil.copymode(src, dest)
         count += 1
+        if relative == Path(".env.example"):
+            env = opts.target / ".env"
+            if not env.exists():
+                shutil.copy(dest, env)
+                count += 1
     return count
 
 
@@ -115,6 +118,8 @@ def _write_readme(opts: ProjectOptions) -> None:
 > 本文件归业务所有，可以随意改写；脚手架规范只维护在 AGENTS.md 中。
 
 ## 快速开始
+
+新建项目时会生成本地 .env。克隆已有项目时，先将 .env.example 复制为 .env，再按需填写配置。
 
 ```bash
 uv sync

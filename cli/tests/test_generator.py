@@ -49,7 +49,7 @@ def test_generate_project(tmp_path: Path) -> None:
     assert "Order Service" in (target / "README.md").read_text(encoding="utf-8")
 
     env = (target / ".env").read_text(encoding="utf-8")
-    assert not (target / ".env.example").exists()
+    assert (target / ".env.example").read_bytes() == (target / ".env").read_bytes()
     assert "APP__ENV=dev" in env
     assert """CORS_ORIGINS='["*"]'""" in env.splitlines()
     assert "AUTH__" not in env  # 骨架不含登录，也就没有登录密钥
@@ -61,7 +61,10 @@ def test_refuses_non_empty_dir(tmp_path: Path) -> None:
     (tmp_path / "x.txt").write_text("x")
     with pytest.raises(GenerateError):
         generate(_opts(tmp_path))
+    env = tmp_path / ".env"
+    env.write_text("APP__ENV=prod\n", encoding="utf-8")
     generate(_opts(tmp_path, force=True))
+    assert env.read_text(encoding="utf-8") == "APP__ENV=prod\n"
 
 
 def test_generate_reuses_bundled_lock_without_running_uv(

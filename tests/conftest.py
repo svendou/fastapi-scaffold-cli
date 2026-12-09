@@ -7,6 +7,7 @@ from fastapi import FastAPI
 from httpx import ASGITransport, AsyncClient
 from pydantic import SecretStr
 
+from src.api.app import create_app
 from src.config.settings import (
     AppSettings,
     DatabaseSettings,
@@ -15,7 +16,6 @@ from src.config.settings import (
     Settings,
 )
 from src.infra.db.base import Base
-from src.main import create_app
 
 
 @pytest.fixture

@@ -12,7 +12,7 @@
 #   1. 只部署应用本身。数据库 / Redis 由你自行提供：在 config.toml 中开启，在 .env 中填写连接地址；
 #      本脚本不部署、不备份它们
 #   2. 数据库开启后由维护者管理表结构，使用 migrate 命令手动执行当前镜像中的迁移
-#   3. 构建使用临时 :candidate 标签，部署成功后只保留当前 :latest 和上一版 :previous
+#   3. 构建使用临时 :candidate 标签；用 :latest 和 :previous 记录当前和上一版
 #   4. 迁移必须向后兼容（先加后删），否则镜像回滚后旧代码可能不可用；迁移前请自行备份数据库
 # =============================================================================
 
@@ -26,6 +26,7 @@ readonly COMPOSE_FILE="${COMPOSE_FILE:-compose.yml}"
 readonly WAIT_TIMEOUT="${WAIT_TIMEOUT:-180}"
 readonly MIN_FREE_GB="${MIN_FREE_GB:-3}"
 readonly LOCK_FILE="$PROJECT_DIR/.deploy.lock"
+readonly TRANSACTION_FILE="$LOCK_FILE.transaction"
 
 # ---------------------------------------------------------------- 输出工具 ---
 if [[ -t 1 ]]; then C_G=$'\033[32m' C_Y=$'\033[33m' C_R=$'\033[31m' C_B=$'\033[1;36m' C_0=$'\033[0m'
@@ -75,41 +76,86 @@ resolve_image_name() {
     export IMAGE_NAME
 }
 
-image_exists() { docker image inspect "$1" >/dev/null 2>&1; }
+image_id() { docker image ls --no-trunc --format '{{.ID}}' "$1"; }
 
-remove_build_tags() {
-    local tags tag
-    tags=$(docker image ls "$IMAGE_NAME" --format '{{.Tag}}') || return 1
-    while IFS= read -r tag; do
-        # 清理临时标签和旧脚本生成的 Git 提交号或时间戳标签。
-        if [[ $tag == candidate || $tag =~ ^[[:xdigit:]]{4,64}$ ]]; then
-            docker image rm "$IMAGE_NAME:$tag" || warn "未能清理 $IMAGE_NAME:$tag"
-        fi
-    done <<< "$tags"
+remove_tag() {
+    local id
+    id=$(image_id "$1") || return 1
+    if [[ -n "$id" ]]; then
+        docker image rm "$1"
+    fi
+}
+
+prune_build_images() {
+    remove_tag "$IMAGE_NAME:candidate" || return 1
+    docker image prune -f --filter "label=io.fastapi-scaffold.image-name=$IMAGE_NAME"
 }
 
 # ---------------------------------------------------------------- 数据库迁移 ---
 run_migrations() {
     log "手动执行数据库迁移"
-    compose --profile tools run --rm --no-deps migrate python -m src.migrate --force
+    IMAGE_TAG=latest compose --profile tools run --rm --no-deps migrate python -m src.migrate --force
 }
 
 # ---------------------------------------------------------------- 部署 ---
 switch_to() {
-    # 切换以 Compose 健康检查结果为准。
     local image="$1"
     docker tag "$image" "$IMAGE_NAME:latest" || return 1
     IMAGE_TAG=latest compose up -d --no-build --pull never --remove-orphans \
         --wait --wait-timeout "$WAIT_TIMEOUT" api
 }
 
+begin_switch() {
+    local temp
+    temp=$(mktemp "$TRANSACTION_FILE.XXXXXXXX") || return 1
+    printf '%s\n' "$IMAGE_NAME" "$1" "$2" > "$temp" && mv -f -- "$temp" "$TRANSACTION_FILE"
+}
+
+restore_switch() {
+    local -a snapshot
+    mapfile -t snapshot < "$TRANSACTION_FILE" || return 1
+    [[ ${#snapshot[@]} == 3 && ${snapshot[0]} == "$IMAGE_NAME" ]] || return 1
+    local prior_latest_id=${snapshot[1]} prior_previous_id=${snapshot[2]}
+    local image_id_pattern='^(sha256:[[:xdigit:]]{64})?$'
+    [[ $prior_latest_id =~ $image_id_pattern && $prior_previous_id =~ $image_id_pattern ]] || return 1
+
+    local restore_id=${prior_latest_id:-$prior_previous_id}
+    if [[ -n "$restore_id" ]]; then
+        switch_to "$restore_id" || return 1
+    else
+        # 首次部署失败时，先移除失败的 API 容器，再移除它的镜像标签。
+        IMAGE_TAG=latest compose rm --stop --force api || return 1
+        remove_tag "$IMAGE_NAME:latest" || return 1
+    fi
+    if [[ -n "$prior_previous_id" ]]; then
+        docker tag "$prior_previous_id" "$IMAGE_NAME:previous" || return 1
+    else
+        remove_tag "$IMAGE_NAME:previous" || return 1
+    fi
+    rm -- "$TRANSACTION_FILE"
+}
+
+recover_interrupted_switch() {
+    if [[ -f "$TRANSACTION_FILE" ]]; then
+        warn "检测到未完成的镜像切换，恢复部署前的镜像"
+        restore_switch || die "无法恢复镜像，已保留部署记录：$TRANSACTION_FILE"
+    fi
+}
+
+require_completed_switch() {
+    [[ ! -f "$TRANSACTION_FILE" ]] || die "存在未完成的镜像切换，请先执行 ./deploy.sh rollback"
+}
+
 deploy() {
     preflight
-    check_build_space
     resolve_image_name
     acquire_lock
-    local started=$SECONDS candidate="$IMAGE_NAME:candidate" candidate_id current
-    current=$(docker image inspect -f '{{.Id}}' "$IMAGE_NAME:latest" 2>/dev/null || true)
+    recover_interrupted_switch
+    check_build_space
+    local started=$SECONDS candidate="$IMAGE_NAME:candidate" candidate_id
+    local prior_latest_id prior_previous_id
+    prior_latest_id=$(image_id "$IMAGE_NAME:latest")
+    prior_previous_id=$(image_id "$IMAGE_NAME:previous")
 
     step "1/3 构建镜像 $candidate"
     if [[ ${1:-} == --no-cache ]]; then
@@ -117,38 +163,32 @@ deploy() {
     else
         IMAGE_TAG=candidate compose build api
     fi
-    candidate_id=$(docker image inspect -f '{{.Id}}' "$candidate") || die "构建产物 $candidate 不存在"
+    candidate_id=$(image_id "$candidate")
+    [[ -n "$candidate_id" ]] || die "构建产物 $candidate 不存在"
 
     step "2/3 切换到新版本"
-    if ! switch_to "$candidate"; then
+    begin_switch "$prior_latest_id" "$prior_previous_id"
+    if ! switch_to "$candidate_id"; then
         warn "新版本未通过健康检查，最近日志："
         compose logs --tail 80 api || true
-        local rollback_image=$current
-        if [[ -z "$rollback_image" ]] && image_exists "$IMAGE_NAME:previous"; then
-            rollback_image="$IMAGE_NAME:previous"
-        fi
-        if [[ -n "$rollback_image" ]]; then
-            warn "自动回滚到部署前的版本"
-            switch_to "$rollback_image" || die "回滚失败，请人工介入（./deploy.sh logs）"
-            docker image rm "$candidate" || warn "未能清理 $candidate"
-            die "部署失败，已回滚到上一版本。注意：如果执行过数据库迁移，需确认旧代码兼容新表结构"
-        fi
-        if image_exists "$IMAGE_NAME:latest"; then
-            docker image rm "$IMAGE_NAME:latest" || warn "未能移除失败版本的 latest 标签"
+        restore_switch || die "恢复失败，已保留部署记录：$TRANSACTION_FILE"
+        remove_tag "$candidate" || warn "未能清理 $candidate"
+        if [[ -n "$prior_latest_id$prior_previous_id" ]]; then
+            die "部署失败，已恢复上一版本。若执行过数据库迁移，请确认旧代码兼容新表结构"
         fi
         die "部署失败，且没有可回滚的版本"
     fi
-    if [[ -n "$current" && "$current" != "$candidate_id" ]]; then
-        docker tag "$current" "$IMAGE_NAME:previous"
+    if [[ -n "$prior_latest_id" && "$prior_latest_id" != "$candidate_id" ]]; then
+        docker tag "$prior_latest_id" "$IMAGE_NAME:previous"
     fi
+    # 两个标签都就位后删除记录，完成切换。此前发生中断时可以重复恢复。
+    rm -- "$TRANSACTION_FILE"
 
     step "3/3 就绪检查"
-    compose exec -T api python -m src.healthcheck --ready \
+    IMAGE_TAG=latest compose exec -T api python -m src.healthcheck --ready \
         || warn "就绪检查未通过（已启用的数据库 / Redis 连接异常），请检查日志与 .env 中的连接地址"
     compose ps
-    remove_build_tags || warn "未能读取 $IMAGE_NAME 的构建标签"
-    docker image prune -f --filter "label=io.fastapi-scaffold.image-name=$IMAGE_NAME" \
-        || warn "未能清理 $IMAGE_NAME 的悬空镜像"
+    prune_build_images || warn "未能清理 $IMAGE_NAME 的构建镜像"
     log "部署完成：$IMAGE_NAME:latest（耗时 $((SECONDS - started))s）"
 }
 
@@ -156,13 +196,26 @@ rollback() {
     preflight
     resolve_image_name
     acquire_lock
-    image_exists "$IMAGE_NAME:previous" || die "没有 $IMAGE_NAME:previous，无法回滚"
-    local current
-    current=$(docker image inspect -f '{{.Id}}' "$IMAGE_NAME:latest" 2>/dev/null || true)
+    if [[ -f "$TRANSACTION_FILE" ]]; then
+        recover_interrupted_switch
+        compose ps
+        return
+    fi
+    local prior_latest_id prior_previous_id
+    prior_latest_id=$(image_id "$IMAGE_NAME:latest")
+    prior_previous_id=$(image_id "$IMAGE_NAME:previous")
+    [[ -n "$prior_previous_id" ]] || die "没有 $IMAGE_NAME:previous，无法回滚"
     step "回滚到 $IMAGE_NAME:previous"
-    switch_to "$IMAGE_NAME:previous" || die "回滚失败，请人工介入"
-    # 交换标签：再次执行 rollback 可回到回滚前的版本
-    [[ -n "$current" ]] && docker tag "$current" "$IMAGE_NAME:previous"
+    begin_switch "$prior_latest_id" "$prior_previous_id"
+    if ! switch_to "$prior_previous_id"; then
+        restore_switch || die "回滚失败，已保留部署记录：$TRANSACTION_FILE"
+        die "回滚失败，已恢复回滚前的版本"
+    fi
+    # 交换标签，允许再次执行 rollback 回到回滚前的版本。
+    if [[ -n "$prior_latest_id" ]]; then
+        docker tag "$prior_latest_id" "$IMAGE_NAME:previous"
+    fi
+    rm -- "$TRANSACTION_FILE"
     compose ps
     log "回滚完成。数据库结构不会自动回退，如需降级请手动执行 alembic downgrade"
 }
@@ -170,9 +223,9 @@ rollback() {
 prune() {
     resolve_image_name
     acquire_lock
-    log "清理构建标签、悬空镜像与构建缓存（保留 latest / previous）"
-    remove_build_tags
-    docker image prune -f
+    require_completed_switch
+    log "清理项目的候选标签、悬空镜像与过期构建缓存"
+    prune_build_images
     docker builder prune -f --filter 'until=168h'
 }
 
@@ -354,10 +407,10 @@ shift || true
 case "$cmd" in
     deploy)   deploy "$@" ;;
     rollback) rollback ;;
-    migrate)  preflight; acquire_lock; run_migrations ;;
+    migrate)  preflight; acquire_lock; require_completed_switch; run_migrations ;;
     status)   compose ps ;;
     logs)     compose logs --tail "${2:-200}" -f "${1:-api}" ;;
-    restart)  preflight; acquire_lock; compose restart "${1:-api}" ;;
+    restart)  preflight; acquire_lock; require_completed_switch; compose restart "${1:-api}" ;;
     stop)     acquire_lock; compose stop ;;
     shell)    compose exec "${1:-api}" sh ;;
     mirror)   trap - ERR; configure_mirror "$@" ;;

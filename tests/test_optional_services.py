@@ -4,6 +4,7 @@ import pytest
 from httpx import ASGITransport, AsyncClient
 from pydantic import SecretStr, ValidationError
 
+from src.api.app import create_app
 from src.api.dependencies import UoWDep
 from src.config.settings import (
     AppSettings,
@@ -11,7 +12,6 @@ from src.config.settings import (
     RedisSettings,
     Settings,
 )
-from src.main import create_app
 
 
 def test_database_and_redis_are_off_by_default() -> None:

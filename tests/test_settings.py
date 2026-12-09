@@ -4,8 +4,8 @@ from pathlib import Path
 import pytest
 from httpx import ASGITransport, AsyncClient
 
+from src.api.app import create_app
 from src.config.settings import AppSettings, Settings
-from src.main import create_app
 
 
 @pytest.fixture(autouse=True)

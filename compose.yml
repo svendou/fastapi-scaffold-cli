@@ -41,11 +41,12 @@ services:
     restart: unless-stopped
     environment:
       <<: *app-environment
+      SERVER__PORT: ${SERVER__PORT:-18089}
       SERVER__WORKERS: ${API_WORKERS:-2}
       # 容器网络内的请求来自 Docker 网关，信任其转发的客户端 IP（前面还有 Nginx 时改成 Nginx 地址）
       SERVER__FORWARDED_ALLOW_IPS: "*"
     ports:
-      - "${API_PORT:-18089}:18089"
+      - "${API_PORT:-18089}:${SERVER__PORT:-18089}"
     healthcheck:
       test: ["CMD", "python", "-m", "src.healthcheck"]
       interval: 15s
