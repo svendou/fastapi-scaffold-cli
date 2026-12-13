@@ -13,6 +13,7 @@ import os
 import platform
 import subprocess
 import sys
+import tempfile
 import urllib.request
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -174,8 +175,10 @@ def self_update(
         data, _ = fetch(
             "VERSION.txt", make_sources(None, mirror).for_small_files(), 15, getter
         )
-        target = data.decode("utf-8").strip()
-        parse_version(target)
+        try:
+            target = ".".join(map(str, parse_version(data.decode("utf-8"))))
+        except UnicodeDecodeError as exc:
+            raise GenerateError("VERSION.txt 不是有效的 UTF-8 文本") from exc
 
     is_newer = parse_version(target) > parse_version(current)
     if not force and parse_version(target) == parse_version(current):
@@ -200,21 +203,45 @@ def self_update(
     asset = asset_name()
     sources = make_sources(target, mirror)
     program, _ = fetch(asset, sources.for_program(), 60, getter)
-    sums, _ = fetch("SHA256SUMS.txt", sources.for_small_files(), 15, getter)
+    sums, sums_base = fetch("SHA256SUMS.txt", sources.for_small_files(), 15, getter)
     _verify_sha256(program, sums, asset)
 
-    new_file = exe.with_name(f"{exe.stem}.new{exe.suffix}")
-    try:
-        new_file.write_bytes(program)
-        new_file.chmod(0o755)
-        check = runner(
-            [str(new_file), "--version"], capture_output=True, text=True, timeout=120
+    if sums_base != sources.direct:
+        print(
+            "警告：校验和文件来自镜像。此校验可检测传输损坏，无法验证发布者身份。",
+            file=sys.stderr,
         )
-        if check.returncode != 0 or target not in (check.stdout or ""):
-            raise GenerateError(
-                f"新版本无法正常运行（{(check.stdout or check.stderr or '').strip()}），已放弃更新"
-            )
-        _replace_executable(exe, new_file)
+
+    try:
+        # 在同一文件系统中暂存，以便原子替换。每次更新使用独立目录。
+        with tempfile.TemporaryDirectory(
+            prefix=".fastapi-scaffold-update-",
+            dir=exe.parent,
+            ignore_cleanup_errors=True,
+        ) as temp_dir:
+            new_file = Path(temp_dir) / exe.name
+            new_file.write_bytes(program)
+            new_file.chmod(0o755)
+            try:
+                check = runner(
+                    [str(new_file), "--version"],
+                    capture_output=True,
+                    encoding="utf-8",
+                    errors="replace",
+                    timeout=120,
+                )
+            except subprocess.TimeoutExpired as exc:
+                raise GenerateError("新版本启动检查超时，已放弃更新") from exc
+            except OSError as exc:
+                raise GenerateError(f"无法执行新版本启动检查：{exc}") from exc
+            if (
+                check.returncode != 0
+                or (check.stdout or "").strip() != f"fastapi-scaffold {target}"
+            ):
+                raise GenerateError(
+                    f"新版本无法正常运行（{(check.stdout or check.stderr or '').strip()}），已放弃更新"
+                )
+            _replace_executable(exe, new_file)
     except PermissionError as exc:
         hint = (
             "请关闭其它正在运行的 fastapi-scaffold 后重试"
@@ -222,8 +249,8 @@ def self_update(
             else f"请执行 sudo fastapi-scaffold update（程序位于 {exe}）"
         )
         raise GenerateError(f"没有权限写入 {exe.parent}：{hint}") from exc
-    finally:
-        new_file.unlink(missing_ok=True)
+    except OSError as exc:
+        raise GenerateError(f"更新文件失败：{exc}") from exc
 
     action = "已更新" if is_newer else "已切换"
     return UpdateResult(

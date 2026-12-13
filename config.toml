@@ -64,6 +64,7 @@ retry_attempts = 2                # 调用失败或结构校验失败时的最�
 # 示例：取消注释并按需修改，可以添加任意多个
 # [llm.models.qwen]
 # model = "qwen-max"
+# structured_output_method = "json_mode" # 按供应商能力选择 json_schema / function_calling / json_mode
 # base_url = "https://dashscope.aliyuncs.com/compatible-mode/v1"
 #
 # [llm.models.deepseek]
@@ -74,3 +75,4 @@ retry_attempts = 2                # 调用失败或结构校验失败时的最�
 # model = "gpt-4o-mini"
 # base_url = "https://api.openai.com/v1"
 # timeout_seconds = 300
+# strict = true                     # json_schema 和 function_calling 可配置，json_mode 忽略此项

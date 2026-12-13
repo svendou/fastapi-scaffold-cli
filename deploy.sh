@@ -2,7 +2,7 @@
 # =============================================================================
 # deploy.sh — 单机 Docker Compose 部署工具（在 Linux 服务器上运行）
 #   ./deploy.sh                      打开交互菜单，用 ↑/↓ 选择，回车执行
-#   ./deploy.sh deploy [--no-cache]   从当前目录构建 → 替换容器 → 就绪检查
+#   ./deploy.sh deploy [--no-cache] [--strict-ready]   构建 → 替换容器 → 就绪检查
 #   ./deploy.sh rollback              回滚到上一次成功部署的镜像
 #   ./deploy.sh migrate               手动执行数据库迁移（使用当前镜像；未启用数据库时跳过）
 #   ./deploy.sh mirror [HTTPS地址]    配置本机 Docker Hub 加速，默认使用 DaoCloud
@@ -147,6 +147,14 @@ require_completed_switch() {
 }
 
 deploy() {
+    local no_cache=0 strict_ready=0 arg
+    for arg in "$@"; do
+        case "$arg" in
+            --no-cache) no_cache=1 ;;
+            --strict-ready) strict_ready=1 ;;
+            *) die "未知部署参数：$arg" ;;
+        esac
+    done
     preflight
     resolve_image_name
     acquire_lock
@@ -158,7 +166,7 @@ deploy() {
     prior_previous_id=$(image_id "$IMAGE_NAME:previous")
 
     step "1/3 构建镜像 $candidate"
-    if [[ ${1:-} == --no-cache ]]; then
+    if (( no_cache )); then
         IMAGE_TAG=candidate compose build --pull --no-cache api
     else
         IMAGE_TAG=candidate compose build api
@@ -178,15 +186,23 @@ deploy() {
         fi
         die "部署失败，且没有可回滚的版本"
     fi
+    step "3/3 就绪检查"
+    if ! IMAGE_TAG=latest compose exec -T api python -m src.healthcheck --ready; then
+        warn "就绪检查未通过，请检查日志与 .env 中的数据库 / Redis 连接配置"
+        if (( strict_ready )); then
+            compose logs --tail 80 api || true
+            restore_switch || die "恢复失败，已保留部署记录：$TRANSACTION_FILE"
+            remove_tag "$candidate" || warn "未能清理 $candidate"
+            die "部署失败，已恢复部署前的状态"
+        fi
+    fi
+
     if [[ -n "$prior_latest_id" && "$prior_latest_id" != "$candidate_id" ]]; then
         docker tag "$prior_latest_id" "$IMAGE_NAME:previous"
     fi
     # 两个标签都就位后删除记录，完成切换。此前发生中断时可以重复恢复。
     rm -- "$TRANSACTION_FILE"
 
-    step "3/3 就绪检查"
-    IMAGE_TAG=latest compose exec -T api python -m src.healthcheck --ready \
-        || warn "就绪检查未通过（已启用的数据库 / Redis 连接异常），请检查日志与 .env 中的连接地址"
     compose ps
     prune_build_images || warn "未能清理 $IMAGE_NAME 的构建镜像"
     log "部署完成：$IMAGE_NAME:latest（耗时 $((SECONDS - started))s）"
@@ -242,11 +258,16 @@ import json
 import sys
 
 mirror, source = sys.argv[1:]
-with open(source) as stream:
-    config = json.load(stream)
+try:
+    with open(source, encoding="utf-8") as stream:
+        config = json.load(stream)
+except (OSError, UnicodeError, json.JSONDecodeError) as exc:
+    sys.exit(f"daemon.json 无法读取或不是有效 JSON：{exc}")
+if not isinstance(config, dict):
+    sys.exit("daemon.json 必须是 JSON 对象")
 mirrors = config.get("registry-mirrors", [])
-if not isinstance(mirrors, list):
-    sys.exit("registry-mirrors must be a list")
+if not isinstance(mirrors, list) or not all(isinstance(url, str) for url in mirrors):
+    sys.exit("registry-mirrors 必须是字符串数组")
 config["registry-mirrors"] = [mirror] + [url for url in mirrors if url.rstrip("/") != mirror]
 json.dump(config, sys.stdout, indent=2)
 sys.stdout.write("\n")
@@ -254,6 +275,9 @@ PYTHON
     elif command -v jq >/dev/null; then
         jq -e --arg mirror "$mirror" '
             if type != "object" then error("daemon.json 必须是 JSON 对象") else . end
+            | if has("registry-mirrors")
+                and (.["registry-mirrors"] | type != "array" or any(.[]; type != "string"))
+              then error("registry-mirrors 必须是字符串数组") else . end
             | .["registry-mirrors"] |= ([$mirror] + ((. // []) | map(select(rtrimstr("/") != $mirror))))
         ' "$source"
     else
@@ -393,6 +417,7 @@ usage() {
     sed -n '2,16p' "$0" | sed 's/^# \{0,1\}//'
     cat <<EOF
 
+--strict-ready 在就绪检查失败时恢复部署前的状态并返回非零退出码。
 可调环境变量：COMPOSE_FILE IMAGE_NAME WAIT_TIMEOUT MIN_FREE_GB
 EOF
 }

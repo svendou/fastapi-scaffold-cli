@@ -30,7 +30,7 @@ class Summary(BaseModel):
 
 
 def _llm(
-    settings: LLMSettings, calls: list[dict], *, reply: str = '{"title": "ok"}'
+    settings: LLMSettings, calls: list[dict], *, reply: str | None = '{"title": "ok"}'
 ) -> LLMClient:
     def handler(request: httpx.Request) -> httpx.Response:
         calls.append(
@@ -126,6 +126,57 @@ async def test_chat_returns_plain_text() -> None:
     messages = [{"role": "user", "content": "hi"}]
     assert await llm.chat(messages) == "ok"
     assert calls[0]["body"] == {"model": "qwen-max", "messages": messages}
+
+
+async def test_chat_rejects_non_text_content() -> None:
+    calls: list[dict] = []
+    llm = _llm(_settings(default="qwen"), calls, reply=None)
+    with pytest.raises(IntegrationError, match="content"):
+        await llm.chat([{"role": "user", "content": "hi"}])
+    assert len(calls) == 1
+
+
+@pytest.mark.parametrize("status", [400, 429])
+async def test_chat_retries_only_temporary_http_errors(status: int) -> None:
+    calls = 0
+
+    def respond(request: httpx.Request) -> httpx.Response:
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            return httpx.Response(status)
+        return httpx.Response(200, json={"choices": [{"message": {"content": "ok"}}]})
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as http:
+        with httpx.Client() as sync_http:
+            llm = LLMClient(_settings(default="qwen"), http, sync_http)
+            messages = [{"role": "user", "content": "hi"}]
+            if status == 400:
+                with pytest.raises(IntegrationError):
+                    await llm.chat(messages)
+                assert calls == 1
+            else:
+                assert await llm.chat(messages) == "ok"
+                assert calls == 2
+
+
+@pytest.mark.parametrize("prompt", ["总结：{text}", "不完整的花括号：{"])
+async def test_invalid_human_prompt_becomes_input_error(prompt: str) -> None:
+    calls: list[dict] = []
+    llm = _llm(_settings(default="qwen"), calls)
+    with pytest.raises(InvalidInputError, match="human_prompt"):
+        await llm.generate(pydantic_model=Summary, human_prompt=prompt)
+    assert calls == []
+
+
+async def test_model_can_use_json_mode() -> None:
+    calls: list[dict] = []
+    settings = _settings(default="qwen")
+    settings.models["qwen"].structured_output_method = "json_mode"
+    llm = _llm(settings, calls)
+
+    assert (await _generate(llm)).title == "ok"
+    assert calls[0]["body"]["response_format"] == {"type": "json_object"}
 
 
 async def test_unknown_or_missing_name_lists_available_models() -> None:

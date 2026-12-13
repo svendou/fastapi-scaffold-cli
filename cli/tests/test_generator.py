@@ -101,6 +101,7 @@ def test_cli_entry(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     code = main(["new", str(tmp_path / "demo-api"), "--no-git", "--no-lock"])
     assert code == 0
     assert "demo-api" in capsys.readouterr().out
+    assert (tmp_path / "demo-api" / "uv.lock").is_file()
 
 
 def test_agents_previews_before_replacing_managed_doc(

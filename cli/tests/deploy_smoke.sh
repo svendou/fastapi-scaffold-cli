@@ -52,6 +52,9 @@ case "$*" in
             exit 1
         fi
         ;;
+    'compose -f compose.yml exec -T api python -m src.healthcheck --ready')
+        [[ ! -e fail-ready ]]
+        ;;
     'compose -f compose.yml rm --stop --force api')
         rm -f running
         ;;
@@ -133,6 +136,22 @@ grep -Fxq 'compose -f compose.yml build --pull --no-cache api' "$CALLS"
 run migrate
 grep -Fxq 'compose -f compose.yml --profile tools run --rm --no-deps migrate python -m src.migrate --force' "$CALLS"
 
+printf '%s\n' "$b" > build-id
+touch fail-ready
+if run deploy --strict-ready --no-cache; then exit 1; fi
+grep -Fxq 'compose -f compose.yml build --pull --no-cache api' "$CALLS"
+assert_tag latest "$x"
+assert_tag previous "$a"
+assert_tag running "$x"
+[[ ! -e $journal && ! -e candidate ]]
+run deploy
+grep -Fq '就绪检查未通过' log
+assert_tag latest "$b"
+assert_tag previous "$x"
+assert_tag running "$b"
+[[ ! -e $journal && ! -e candidate ]]
+rm fail-ready
+
 rm latest previous running
 touch fail-health
 if run deploy; then exit 1; fi
@@ -162,7 +181,21 @@ assert json.loads((work / "merged.json").read_text()) == {
     "debug": True, "registry-mirrors": [mirror, "https://other.test"]
 }
 PY
-    echo 'invalid JSON' > "$work/original"
-    if merge "$work/python-only" "$work/original" >/dev/null 2>&1; then exit 1; fi
+    tools=("$work/python-only")
+    if command -v jq >/dev/null; then
+        mkdir "$work/jq-only"
+        ln -s "$(command -v jq)" "$work/jq-only/jq"
+        merge "$work/jq-only" "$work/original" > "$work/jq.json"
+        diff <(python3 -m json.tool "$work/merged.json") <(python3 -m json.tool "$work/jq.json")
+        tools+=("$work/jq-only")
+    fi
+    for path in "${tools[@]}"; do
+        for malformed in 'invalid JSON' '[]' '{"registry-mirrors":[1]}' '{"registry-mirrors":null}'; do
+            printf '%s\n' "$malformed" > "$work/original"
+            if merge "$path" "$work/original" >/dev/null 2>"$work/error"; then exit 1; fi
+            [[ -s "$work/error" ]]
+            ! grep -Fq 'Traceback' "$work/error" || exit 1
+        done
+    done
 )
 echo "Deployment script checks passed ($BASH_VERSION)"

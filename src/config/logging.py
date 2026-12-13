@@ -66,8 +66,11 @@ def setup_logging(settings: LoggingSettings) -> None:
             enqueue=True,  # 多进程安全写文件
         )
 
-    logging.basicConfig(handlers=[InterceptHandler()], level=0, force=True)
+    stdlib_level = logger.level(settings.level).no
+    handler = InterceptHandler()
+    handler.setLevel(stdlib_level)
+    logging.basicConfig(handlers=[handler], level=stdlib_level, force=True)
     for name in _INTERCEPTED_LOGGERS:
         std_logger = logging.getLogger(name)
-        std_logger.handlers = [InterceptHandler()]
+        std_logger.handlers = [handler]
         std_logger.propagate = False

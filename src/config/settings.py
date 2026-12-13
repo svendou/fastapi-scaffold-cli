@@ -101,6 +101,10 @@ class LLMModelSettings(BaseModel):
     # 密钥放 .env：LLM__MODELS__<名称>__API_KEY=sk-xxx（名称不区分大小写）
     api_key: SecretStr | None = None
     timeout_seconds: float | None = None  # 不填则用 [llm] timeout_seconds
+    structured_output_method: Literal[
+        "json_schema", "function_calling", "json_mode"
+    ] = "json_schema"
+    strict: bool = True
 
 
 class LLMSettings(BaseModel):

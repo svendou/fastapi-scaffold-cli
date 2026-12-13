@@ -136,6 +136,52 @@ def test_broken_new_binary_is_not_installed(tmp_path: Path) -> None:
     assert [p.name for p in tmp_path.iterdir()] == ["fastapi-scaffold"]
 
 
+@pytest.mark.parametrize(
+    ("failure", "message"),
+    [
+        (
+            subprocess.TimeoutExpired(["fastapi-scaffold", "--version"], 120),
+            "启动检查超时",
+        ),
+        (OSError("exec format error"), "无法执行新版本启动检查"),
+    ],
+)
+def test_failed_version_check_keeps_executable(
+    tmp_path: Path, failure: Exception, message: str
+) -> None:
+    exe = tmp_path / "fastapi-scaffold"
+    exe.write_bytes(b"old")
+    target = _bump(__version__)
+
+    def failed_runner(cmd, **_kw):
+        raise failure
+
+    with pytest.raises(GenerateError, match=message):
+        self_update(exe=exe, getter=FakeRelease(target, b"new"), runner=failed_runner)
+    assert exe.read_bytes() == b"old"
+    assert list(tmp_path.iterdir()) == [exe]
+
+
+def test_invalid_version_encoding_is_reported() -> None:
+    with pytest.raises(GenerateError, match=r"VERSION\.txt.*UTF-8"):
+        self_update(exe=None, getter=lambda _url, _timeout: b"\xff")
+
+
+def test_mirror_checksum_warning_precedes_startup_check(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    exe = tmp_path / "fastapi-scaffold"
+    exe.write_bytes(b"old")
+    target = _bump(__version__)
+    fake = FakeRelease(target, b"new", blocked=(DIRECT,))
+
+    def runner(cmd, **kwargs):
+        assert "校验和文件来自镜像" in capsys.readouterr().err
+        return _ok_runner(target)(cmd, **kwargs)
+
+    assert self_update(exe=exe, mirror="1", getter=fake, runner=runner).updated
+
+
 def test_mirror_falls_back_to_direct(tmp_path: Path) -> None:
     exe = tmp_path / "fastapi-scaffold"
     exe.write_bytes(b"old")

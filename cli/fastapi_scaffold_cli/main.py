@@ -129,7 +129,9 @@ def build_parser() -> tuple[
     new.add_argument("--force", action="store_true", help="目标目录非空时仍然写入")
     new.add_argument("--no-git", action="store_true", help="不初始化 git 仓库")
     new.add_argument(
-        "--no-lock", action="store_true", help="缺少内置锁文件时也不执行 uv lock"
+        "--no-lock",
+        action="store_true",
+        help="跳过执行 uv lock，仍复制内置 uv.lock（如果存在）",
     )
 
     add = command("add", "新增业务模块骨架（加 --db 生成数据库层并接入工作单元）")

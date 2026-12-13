@@ -88,7 +88,7 @@ fastapi-app/
 │       ├── app.py              # create_app() 装配应用，可单独导入用于测试
 │       ├── lifespan.py         # 管理共享 HTTP 客户端及按配置启用的 DB / Redis
 │       ├── dependencies.py     # 依赖注入组合根：XxxDep / PageParamsDep
-│       ├── middleware.py       # RequestContext（request_id/访问日志/500 兜底）
+│       ├── middleware.py       # RequestContext（request_id/访问日志）· UnhandledException（500 兜底）
 │       ├── errors.py           # 异常 → HTTP 状态码 + 统一错误体
 │       ├── responses.py        # ApiResponse[T] / ErrorResponse
 │       ├── router.py           # /api/v1 路由汇总
@@ -107,8 +107,9 @@ fastapi-app/
 ## 3. 请求处理链路
 
 ```
-RequestContextMiddleware   生成/透传 X-Request-ID，访问日志，未捕获异常 → 500 统一错误体
+RequestContextMiddleware   生成/透传 X-Request-ID，访问日志
   → CORSMiddleware
+  → UnhandledExceptionMiddleware   未捕获异常 → 500 统一错误体
   → GZipMiddleware
   → 路由（参数校验）→ 用例（业务）→ 按需调用仓储或其他端口
   → AppError 由 api/errors.py 映射为 HTTP 状态码
@@ -374,7 +375,8 @@ reply = await llm.chat(messages, model_name="gpt")
 - 自动清理仅处理保留给脚本的 `:candidate` 标签和带项目构建标签的悬空镜像。旧版数字标签按名称手动清理。
 - 本地与容器共用 `python -m src.main` 启动入口。Compose 可通过环境变量覆盖配置，例如 `SERVER__WORKERS`。
 - 防内存膨胀：`limit_max_requests` 定期重启 worker、`MALLOC_ARENA_MAX=2`、compose `mem_limit`
-- Docker 部署时在 `.env` 中用 `SERVER__PORT` 设置容器监听端口，用 `API_PORT` 设置宿主机端口，两者默认 `18089`
+- Docker 部署时在 `.env` 中用 `SERVER__PORT` 设置容器监听端口，用 `API_PORT` 设置宿主机端口，两者默认 `18089`。
+- Compose 默认将端口发布到宿主机的 `127.0.0.1`。需要外部直连时在 `.env` 设置 `API_BIND_HOST`。在反向代理后用 `SERVER__FORWARDED_ALLOW_IPS` 填写 Uvicorn 在容器内看到的可信代理来源，逗号分隔。
 
 ---
 

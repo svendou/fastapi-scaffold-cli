@@ -11,6 +11,7 @@
     )
 """
 
+import asyncio
 import json
 from collections.abc import Mapping
 from typing import Any, TypeVar
@@ -79,22 +80,40 @@ class LLMClient:
     ) -> str:
         name, config = self._resolve(model_name)
         assert config.api_key is not None  # noqa: S101 - _resolve 已校验
-        try:
-            response = await self._http.post(
-                f"{config.base_url.rstrip('/')}/chat/completions",
-                headers={
-                    "Authorization": f"Bearer {config.api_key.get_secret_value()}"
-                },
-                json={"model": config.model, "messages": messages},
-                timeout=config.timeout_seconds or self._settings.timeout_seconds,
-            )
-            response.raise_for_status()
-            return response.json()["choices"][0]["message"]["content"]
-        except (httpx.HTTPError, KeyError, IndexError, TypeError, ValueError) as exc:
-            raise IntegrationError(f"大模型 {name} 调用失败") from exc
+        attempts = self._settings.retry_attempts
+        for attempt in range(1, attempts + 1):
+            try:
+                response = await self._http.post(
+                    f"{config.base_url.rstrip('/')}/chat/completions",
+                    headers={
+                        "Authorization": f"Bearer {config.api_key.get_secret_value()}"
+                    },
+                    json={"model": config.model, "messages": messages},
+                    timeout=config.timeout_seconds or self._settings.timeout_seconds,
+                )
+                response.raise_for_status()
+            except httpx.HTTPStatusError as exc:
+                status = exc.response.status_code
+                if attempt == attempts or (status not in (408, 429) and status < 500):
+                    raise IntegrationError(f"大模型 {name} 调用失败") from exc
+            except httpx.TransportError as exc:
+                if attempt == attempts:
+                    raise IntegrationError(f"大模型 {name} 调用失败") from exc
+            except (httpx.HTTPError, httpx.InvalidURL, ValueError) as exc:
+                raise IntegrationError(f"大模型 {name} 调用失败") from exc
+            else:
+                break
+            await asyncio.sleep(0.25 * 2 ** min(attempt - 1, 4))
 
-    def _get_model(self, model_name: str | None) -> tuple[str, ChatOpenAI]:
-        name, config = self._resolve(model_name)
+        try:
+            content = response.json()["choices"][0]["message"]["content"]
+        except (KeyError, IndexError, TypeError, ValueError) as exc:
+            raise IntegrationError(f"大模型 {name} 返回结构无效") from exc
+        if not isinstance(content, str):
+            raise IntegrationError(f"大模型 {name} 返回的 content 必须是字符串")
+        return content
+
+    def _get_model(self, name: str, config: LLMModelSettings) -> ChatOpenAI:
         model = self._models.get(name)
         if model is None:
             model = ChatOpenAI(
@@ -108,7 +127,7 @@ class LLMClient:
                 http_client=self._sync_http,
             )
             self._models[name] = model
-        return name, model
+        return model
 
     async def generate(
         self,
@@ -119,18 +138,35 @@ class LLMClient:
         system_prompt: str | None = None,
         model_name: str | None = None,
     ) -> T:
-        name, model = self._get_model(model_name)
+        name, config = self._resolve(model_name)
         schema = pydantic_model.model_json_schema()
 
-        extra_system = [SystemMessage(content=system_prompt)] if system_prompt else []
-        prompt = ChatPromptTemplate.from_messages(
-            [("system", SYSTEM_PROMPT), *extra_system, ("human", human_prompt)]
-        )
+        try:
+            extra_system = (
+                [SystemMessage(content=system_prompt)] if system_prompt else []
+            )
+            prompt = ChatPromptTemplate.from_messages(
+                [("system", SYSTEM_PROMPT), *extra_system, ("human", human_prompt)]
+            )
+            messages = prompt.format_messages(
+                **{
+                    **(input_data or {}),
+                    "schema_json": json.dumps(schema, ensure_ascii=False),
+                }
+            )
+        except (KeyError, IndexError, TypeError, ValueError) as exc:
+            raise InvalidInputError(
+                "请检查 human_prompt 的占位符和 input_data，字面花括号请写成 {{ 或 }}"
+            ) from exc
 
+        model = self._get_model(name, config)
+        method = config.structured_output_method
         structured = model.with_structured_output(
-            schema=pydantic_model, method="json_schema", strict=True
+            schema=pydantic_model,
+            method=method,
+            strict=None if method == "json_mode" else config.strict,
         )
-        chain = (prompt | structured).with_retry(
+        chain = structured.with_retry(
             stop_after_attempt=self._settings.retry_attempts,
             retry_if_exception_type=(
                 ValidationError,
@@ -140,12 +176,7 @@ class LLMClient:
             ),
         )
         try:
-            result = await chain.ainvoke(
-                {
-                    **(input_data or {}),
-                    "schema_json": json.dumps(schema, ensure_ascii=False),
-                }
-            )
+            result = await chain.ainvoke(messages)
         except (
             OpenAIError,
             httpx.HTTPError,

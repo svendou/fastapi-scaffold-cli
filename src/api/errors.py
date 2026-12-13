@@ -91,4 +91,4 @@ def register_exception_handlers(app: FastAPI) -> None:
     app.exception_handler(AppError)(app_error_handler)
     app.exception_handler(StarletteHTTPException)(http_exception_handler)
     app.exception_handler(RequestValidationError)(validation_exception_handler)
-    # 未捕获异常由 RequestContextMiddleware 兜底，保证响应仍带 X-Request-ID
+    # 未捕获异常由 CORS 内层的 UnhandledExceptionMiddleware 兜底

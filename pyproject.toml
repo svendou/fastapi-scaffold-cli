@@ -5,7 +5,7 @@ description = "FastAPI 大型项目脚手架"
 readme = "README.md"
 requires-python = ">=3.11,<3.14"
 dependencies = [
-    "fastapi[standard]>=0.115",
+    "fastapi[standard]>=0.164",
     "pydantic-settings>=2.6",
     # 数据库
     "sqlalchemy[asyncio]>=2.0.36",
